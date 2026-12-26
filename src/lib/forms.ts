@@ -14,8 +14,9 @@ export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._
 // phone apps copy along are dropped, the leading plus is kept. Anything else is left for the form to reject.
 export function normalizePhone(raw: string): string {
   const plain = raw.replace(/\p{Cf}/gu, '').trim();
-  // "+44 (0)20 ...": the (0) after a country code is dialled only inside the country; Italy and San Marino keep theirs
-  const phone = plain.replace(/^((?:\+|00)(?!39|378)\d{1,3}\s*)\(0\)/, '$1').replace(/[\s().\/\p{Pd}]/gu, '').replace(/^00/, '+');
+  // "+44 (0)20 ...": the (0) is dialled only inside these countries. Elsewhere (Italy, Ivory Coast) it can belong to the number, so it stays
+  const phone = plain.replace(/^((?:\+|00)(?:27|31|32|33|353|41|43|44|46|49|61|64|91)[\s.\p{Pd}]*)\(0\)/u, '$1')
+    .replace(/[\s().\/\p{Pd}]/gu, '').replace(/^00/, '+');
   return /^\+?\d+$/.test(phone) ? phone : raw.trim();
 }
 
