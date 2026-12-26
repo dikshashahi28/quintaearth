@@ -23,7 +23,7 @@ redirects.csv
 scripts/seed-demo/build/
 scripts/seed-demo/sheets/
 scripts/seed-demo/candidates.json
-scripts/seed-demo/.credentials.txt
+scripts/seed-demo/.credentials*.txt
 
 # photos downloaded and resized by scripts/media/build-media.mjs
 .media-cache/

@@ -4,10 +4,11 @@
 //   node scripts/seed-demo/seed-demo.mjs --local              the dev server's D1 and bucket (.wrangler/state)
 //   node scripts/seed-demo/seed-demo.mjs --remote --env dev   dev.quintaearth.com
 //   add --wipe to remove the demo rows and files and stop there; --dry-run writes the SQL to build/ and stops
+//   add --new-passwords to give the demo accounts new passwords and change nothing else
 //   add --verify to print a fingerprint of the demo rows (run it for both targets and compare)
 //
 // Re-running replaces the demo rows (same ids, same timestamps), so two targets seeded from the same checkout hold
-// the same data. Every demo member shares one password, kept in scripts/seed-demo/.credentials.txt (git-ignored).
+// the same data. The random passwords are kept per target in scripts/seed-demo/.credentials.txt and .credentials.dev.txt (git-ignored).
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ const args = process.argv.slice(2);
 const remote = args.includes('--remote'), local = args.includes('--local');
 const env = args.includes('--env') ? args[args.indexOf('--env') + 1] : '';
 const wipeOnly = args.includes('--wipe'), dry = args.includes('--dry-run'), verifyOnly = args.includes('--verify');
+const newPasswords = args.includes('--new-passwords');
 if (remote === local) fail('say --local or --remote --env dev');
 if (remote && env !== 'dev') fail('the demo data goes on the dev site only: --remote --env dev');
 const database = remote ? 'quintaearth-dev' : 'quintaearth';
@@ -69,15 +71,21 @@ async function passwordHash(mail, password) {
   return `pbkdf2-sha256$100000$${Buffer.from(salt).toString('base64')}$${Buffer.from(bits).toString('base64')}`;
 }
 
-function password() {
-  const f = join(here, PASSWORD_FILE);
-  if (existsSync(f)) return readFileSync(f, 'utf8').match(/^password: (.+)$/m)[1];
-  const words = ['river', 'stone', 'moss', 'cedar', 'heron', 'reed', 'spring', 'valley', 'fern', 'tide'];
-  const pick = () => words[webcrypto.getRandomValues(new Uint32Array(1))[0] % words.length];
-  const pw = `${pick()}-${pick()}-${pick()}-${webcrypto.getRandomValues(new Uint32Array(1))[0] % 900 + 100}`;
-  writeFileSync(f, `# Demo accounts on the local and dev databases (seed-demo.mjs). Every demo member shares this password.\npassword: ${pw}\nowner (Sunward Grid Collective): asha-rao@example.com\nadmin (identity queue): admin@example.com\nother members: <handle>@example.com, see data.mjs\n`);
+/** the demo passwords of this target: local and dev never share one, and the admin has its own. Made at random on the first
+ *  run and kept in a git-ignored file; a file with a short, guessable password from before is replaced for the dev site. */
+function passwords(fresh = false) {
+  const f = join(here, remote ? PASSWORD_FILE.replace('.txt', '.dev.txt') : PASSWORD_FILE);
+  if (existsSync(f) && !fresh) {
+    const text = readFileSync(f, 'utf8');
+    const member = text.match(/^password: (.+)$/m)?.[1], adminPw = text.match(/^admin password: (.+)$/m)?.[1] ?? (remote ? null : member);
+    if (member && adminPw && (!remote || (member.length >= 24 && adminPw.length >= 24))) return { member, admin: adminPw };
+  }
+  const make = () => Buffer.from(webcrypto.getRandomValues(new Uint8Array(24))).toString('base64url');
+  const pw = { member: make(), admin: make() };
+  writeFileSync(f, `# Demo accounts on the ${remote ? 'dev' : 'local'} database (seed-demo.mjs).\npassword: ${pw.member}\nowner (Sunward Grid Collective): asha-rao@example.com\nother members: <handle>@example.com, see data.mjs\nadmin password: ${pw.admin}\nadmin (identity queue): admin@example.com\n`, { mode: 0o600 });
   return pw;
 }
+const demoUsers = [...people, { ...admin, handle: 'admin', type: 'individual', role: 'admin' }];
 
 // ---------------------------------------------------------------- generated files: logos and PDFs
 const build = join(here, 'build');
@@ -154,7 +162,7 @@ function identityPdf(c, check) {
 
 // ---------------------------------------------------------------- the rows
 async function buildSeed() {
-  const pw = password();
+  const pw = passwords();
   const sql = [];
   const uploads = []; // { key, path, contentType }
   const peopleById = new Map(people.map((p) => [p.id, p]));
@@ -166,10 +174,10 @@ async function buildSeed() {
 
   const links = [];
   // users, passwords, profiles
-  for (const p of [...people, { ...admin, handle: 'admin', type: 'individual', role: 'admin' }]) {
+  for (const p of demoUsers) {
     const id = uid(p.id), mail = p.email ?? email(p);
     sql.push(insert('user', { id, name: p.name, email: mail, email_verified: 1, account_type: p.type, role: p.role ?? 'member', created_at: p.created, updated_at: p.created }));
-    sql.push(insert('account', { id: `credential-${id}`, user_id: id, account_id: id, provider_id: 'credential', password: await passwordHash(mail, pw), created_at: p.created, updated_at: p.created }));
+    sql.push(insert('account', { id: `credential-${id}`, user_id: id, account_id: id, provider_id: 'credential', password: await passwordHash(mail, p.role === 'admin' ? pw.admin : pw.member), created_at: p.created, updated_at: p.created }));
     if (!p.handle || p.id === 'admin') continue;
     const hasPhoto = p.photo && existsSync(media(p.photo));
     // Phase 2: role and company (linked when the person is on that demo company's team), languages, open to, services, goals
@@ -337,6 +345,17 @@ function verify() {
 
 // ---------------------------------------------------------------- run
 if (verifyOnly) { verify(); process.exit(0); }
+if (newPasswords) {
+  const pw = passwords(true);
+  const sql = [];
+  for (const p of demoUsers) sql.push(`UPDATE account SET password = ${q(await passwordHash(p.email ?? email(p), p.role === 'admin' ? pw.admin : pw.member))} WHERE id = ${q(`credential-${uid(p.id)}`)};`);
+  sql.push(`DELETE FROM session WHERE user_id LIKE 'demo-%';`);
+  const f = join(build, 'passwords.sql');
+  writeFileSync(f, `${sql.join('\n')}\n`);
+  d1('--file', f);
+  console.log(`new passwords for ${demoUsers.length} demo accounts, and their sessions ended`);
+  process.exit(0);
+}
 if (local && !dry) { console.log('applying migrations to the local database'); wrangler('d1', 'migrations', 'apply', database, '--local'); }
 const { sql, uploads, pw } = await buildSeed();
 const script = `${WIPE}\n${wipeOnly ? '' : sql.join('\n')}\n`;
@@ -356,4 +375,4 @@ if (wipeOnly) {
 console.log('rebuilding the search index');
 execFileSync('node', [join(root, 'scripts', 'reindex-search.mjs'), ...(remote ? ['--remote', '--env', 'dev'] : ['--local'])], { cwd: root, stdio: 'inherit' });
 verify();
-if (!wipeOnly) console.log(`\nSign in as asha-rao@example.com (owner) or admin@example.com (admin); the password is in scripts/seed-demo/${PASSWORD_FILE}`);
+if (!wipeOnly) console.log(`\nSign in as asha-rao@example.com (owner) or admin@example.com (admin); the passwords are in scripts/seed-demo/${remote ? PASSWORD_FILE.replace('.txt', '.dev.txt') : PASSWORD_FILE}`);
