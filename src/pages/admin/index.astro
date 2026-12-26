@@ -7,7 +7,7 @@ import { db, schema } from '../../db/client';
 import { pendingChecks } from '../../db/queries/dashboard';
 import { countries } from '../../data/countries';
 import { fileUrl } from '../../lib/storage-url';
-import { checklist, isFreeMail } from '../../lib/identity';
+import { checklist, identityReviewHash, isFreeMail } from '../../lib/identity';
 import Dashboard from '../../layouts/Dashboard.astro';
 import { dashContext } from '../../lib/dash-context';
 import Icon from '../../components/members/Icon.astro';
@@ -28,14 +28,23 @@ const ctx = await dashContext(user, Astro.url);
 const result = Astro.getActionResult(actions.identity.review);
 if (result?.data) return Astro.redirect(`/admin?done=${result.data.decision}`, 303);
 const ticked = Astro.getActionResult(actions.identity.tick);
-if (ticked?.data) return Astro.redirect(`/admin?check=${encodeURIComponent(Astro.url.searchParams.get('check') ?? '')}&done=ticked`, 303);
+const sent = (result?.error || ticked) && Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
+const wanted = Astro.url.searchParams.get('check') ?? (typeof sent?.get('checkId') === 'string' ? String(sent.get('checkId')) : null);
+const reason = sent?.get('reason');
+const hasDraft = !!(reason || sent?.has('registration') || sent?.has('call'));
+if (ticked?.data && !hasDraft) return Astro.redirect(`/admin?check=${encodeURIComponent(wanted ?? '')}&done=ticked`, 303);
 const errors = result?.error && isInputError(result.error) ? result.error.fields : {};
-const failed = result?.error && !isInputError(result.error) ? actionErrorMessage(result.error) : ticked?.error ? actionErrorMessage(ticked.error) : null;
-const done = Astro.url.searchParams.get('done');
+const failed = errors.reason ? null : actionErrorMessage(result?.error ?? ticked?.error);
+const done = ticked?.data ? 'ticked' : Astro.url.searchParams.get('done');
 
 const queue = await pendingChecks();
-const wanted = Astro.url.searchParams.get('check');
-const open = queue.find((q) => q.check.id === wanted) ?? queue[0] ?? null;
+const selected = wanted === null ? queue[0] : queue.find((q) => q.check.id === wanted);
+const company = selected ? await db.query.organizations.findFirst({ where: eq(schema.organizations.id, selected.check.organizationId),
+  columns: { name: true, legalName: true, website: true } }) : null;
+const open = selected && company ? { ...selected, ...company } : null;
+const hash = open ? await identityReviewHash(open, open.check) : null;
+const sameDraft = !!open && sent?.get('checkId') === open.check.id;
+const keepTicks = sameDraft && sent?.get('reviewHash') === hash;
 const owner = open?.check.requestedBy
   ? await db.query.user.findFirst({ where: eq(schema.user.id, open.check.requestedBy), columns: { name: true, email: true } })
   : null;
@@ -47,11 +56,13 @@ const site = hostOf(open?.website ?? null);
 const mailDomain = open?.check.workEmail.split('@')[1] ?? '';
 const matches = !!site && (mailDomain === site || mailDomain.endsWith(`.${site}`));
 const list = open ? checklist(open.check, open.website) : null;
-const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.identity.tick.queryString.slice(1)}`;
+const post = (id: string, action: { queryString: string }) => `?check=${encodeURIComponent(id)}&${action.queryString.slice(1)}`;
 ---
 <Dashboard ctx={ctx} current="admin" title="Identity checks" crumbs={[{ label: 'Identity checks' }]}>
   <div class="adm">
-      {failed && <p class="form-status bad adm-status" role="alert">{failed}</p>}
+      {wanted !== null && !open
+        ? <p class="form-status bad adm-status" role="alert">This request is no longer waiting for review.</p>
+        : failed && <p class="form-status bad adm-status" role="alert">{failed}</p>}
       {done && <p class="notice adm-status" role="status">{done === 'approved' ? 'Marked Identity checked.' : done === 'ticked' ? 'Checklist updated.' : 'Asked the company for more.'}</p>}
       {queue.length === 0 ? (
         <EmptyState note="Nothing waiting." />
@@ -77,9 +88,10 @@ const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.i
         {open && (
           <div class="adm-review">
             <div>
-              <div class="sec-t"><h2>{open.company}</h2><a class="tlink" href={`/companies/${open.slug}`}>Open company page<Icon name="open_in_new" /></a></div>
+              <div class="sec-t"><h2>{open.name}</h2><a class="tlink" href={`/companies/${open.slug}`}>Open company page<Icon name="open_in_new" /></a></div>
               <dl class="facts adm-facts">
                 {owner && (<><dt>Owner</dt><dd>{owner.name}, {owner.email}</dd></>)}
+                {open.legalName && (<><dt>Legal name</dt><dd>{open.legalName}</dd></>)}
                 <dt>Website</dt><dd>{site || 'None given'}</dd>
                 <dt>Country</dt><dd>{country(open.check.registrationCountry)}</dd>
                 <dt>Sent</dt><dd>{day(open.check.createdAt)}</dd>
@@ -92,6 +104,9 @@ const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.i
                 <li><span class="ft"><Icon name="tag" /></span><div><b>{open.check.registrationNumber}</b><small>Registration number, {country(open.check.registrationCountry)}</small></div><span></span></li>
                 <li><span class="ft"><Icon name="alternate_email" /></span><div><b>{open.check.workEmail}</b><small>Work email{isFreeMail(open.check.workEmail) ? ' · free email domain: a short call is needed' : ''}</small></div><StatusPill status={matches ? 'plain' : 'wait'} label={matches ? 'Matches website' : 'Does not match website'} /></li>
               </ul>
+              {/* Enter in the form presses its first submit button: this one does nothing, so Enter never ticks an item.
+                  Without JavaScript it sends no decision, which the action refuses. */}
+              <button type="submit" form="identity-review" hidden data-enter-guard></button>
               {list && (
                 <div data-admin-checklist>
                   <h3>Checklist</h3>
@@ -101,12 +116,8 @@ const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.i
                         <Icon name={i.done ? 'check_circle' : 'hourglass_top'} class={i.done ? 'ok' : undefined} />
                         <div><b>{i.label}</b><small>{i.note}</small></div>
                         {i.by === 'admin' ? (
-                          <form method="POST" action={tickAction(open.check.id)}>
-                            <input type="hidden" name="checkId" value={open.check.id} />
-                            <input type="hidden" name="item" value={i.key} />
-                            {!i.done && <input type="hidden" name="done" value="on" />}
-                            <button class="tlink" type="submit">{i.done ? 'Untick' : 'Tick'}</button>
-                          </form>
+                          <button class="tlink" type="submit" form="identity-review" formaction={post(open.check.id, actions.identity.tick)}
+                            name="tick" value={`${i.key}-${i.done ? 'off' : 'on'}`}>{i.done ? 'Untick' : 'Tick'}</button>
                         ) : <span></span>}
                       </li>
                     ))}
@@ -115,22 +126,23 @@ const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.i
                 </div>
               )}
             </div>
-            <form class="form" method="POST" action={actions.identity.review}>
+            <form id="identity-review" class="form" method="POST" action={post(open.check.id, actions.identity.review)}>
               <h2 class="dec">Decision</h2>
               <input type="hidden" name="checkId" value={open.check.id}>
+              <input type="hidden" name="reviewHash" value={hash}>
               <div class="field">
                 <label for="adm-reason">Note to the company <span class="opt">(needed to ask for more)</span></label>
                 <textarea class="area short" id="adm-reason" name="reason" maxlength="500"
-                  aria-invalid={errors.reason ? 'true' : undefined} aria-describedby="adm-reason-error"></textarea>
+                  aria-invalid={errors.reason ? 'true' : undefined} aria-describedby="adm-reason-error">{sameDraft && typeof reason === 'string' ? reason : ''}</textarea>
                 <p class="err" id="adm-reason-error">{errors.reason?.join(' ')}</p>
               </div>
-              {!open.check.registrationCheckedAt && <label class="check"><input type="checkbox" name="registration" /><span>Registration number matched in the registry</span></label>}
-              {!open.check.callDoneAt && <label class="check"><input type="checkbox" name="call" /><span>Short call done (edge cases)</span></label>}
+              {!open.check.registrationCheckedAt && <label class="check"><input type="checkbox" name="registration" checked={keepTicks && sent?.has('registration')} /><span>Registration number matched in the registry</span></label>}
+              {!open.check.callDoneAt && <label class="check"><input type="checkbox" name="call" checked={keepTicks && sent?.has('call')} /><span>Short call done (edge cases)</span></label>}
               <div class="form-send">
                 <details class="adm-grant">
                   <summary class="btn btn-fill"><span class="shut">Grant Identity checked</span><span class="opened">Cancel</span></summary>
                   <div class="adm-confirm">
-                    <p>Grant Identity checked to <b>{open.company}</b>?</p>
+                    <p>Grant Identity checked to <b>{open.name}</b>?</p>
                     <button class="btn btn-fill" type="submit" name="decision" value="approved">Confirm</button>
                   </div>
                 </details>
@@ -142,6 +154,10 @@ const tickAction = (id: string) => `?check=${encodeURIComponent(id)}&${actions.i
       </>)}
   </div>
 </Dashboard>
+
+<script>
+  document.querySelector('[data-enter-guard]')?.addEventListener('click', (e) => e.preventDefault());
+</script>
 
 <style>
   /* granting is a two-step: the first button opens the question, Confirm sends it (works without JS) */

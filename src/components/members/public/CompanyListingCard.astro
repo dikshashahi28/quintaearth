@@ -36,6 +36,9 @@ const fileType = (ct: string, fname: string) => {
   const ext = fname.split('.').pop();
   return ext && ext !== fname ? ext.toUpperCase() : 'File';
 };
+// short text shows in full; longer text shows three lines and a "Read more" (CSS and <details>, no script). Past
+// 200 characters or five lines it never fits in three at any card width, so the control always has more to show.
+const long = (text: string) => text.length > 200 || text.split('\n').length > 5;
 ---
 <li class="qe-card" id={`listing-${slug}`}>
   <span class="qe-ph">
@@ -44,6 +47,7 @@ const fileType = (ct: string, fname: string) => {
   </span>
   <h3>{name}</h3>
   {description && <p class="qe-desc">{description}</p>}
+  {description && long(description) && <details class="qe-more"><summary><span class="more">Read more</span><span class="less">Show less</span><span class="sr"> about {name}</span></summary></details>}
   <div class="qe-small-meta">
     <span class="kind">{service ? 'Service' : 'Product'}</span>
     {subs.length > 0 && <span>{subs.join(', ')}</span>}
@@ -52,6 +56,7 @@ const fileType = (ct: string, fname: string) => {
     {leadTime && <span data-lead-time><Icon name="hourglass_top" />{leadTime}</span>}
   </div>
   {specs && <p class="qe-specs" data-specs>{specs}</p>}
+  {specs && long(specs) && <details class="qe-more"><summary><span class="more">All specifications</span><span class="less">Show less</span><span class="sr"> of {name}</span></summary></details>}
   {tags.length > 0 && <p class="qe-ltags" data-tags><span class="sr">Tags: </span>{tags.map((t, i) => <span class="tag">{t}{i < tags.length - 1 && <span class="sr">, </span>}</span>)}</p>}
   {certifications.length > 0 && (
     <p class="qe-lcerts" data-listing-certs>

@@ -249,6 +249,11 @@ const count = (n: number) => (n > 0 ? ` (${n})` : '');
       location.assign(`${form.action}${qs ? `?${qs}` : ''}`);
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(); });
+    // after Back the browser puts the last picks back in the form; the page's own address says what is chosen
+    addEventListener('pageshow', (e) => {
+      const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+      if (e.persisted || nav?.type === 'back_forward') form.reset();
+    });
     const sheet = form.querySelector<HTMLDetailsElement>('[data-qd-sheet]');
     const more = form.querySelector<HTMLDetailsElement>('[data-qd-more]');
     const phone = matchMedia('(max-width: 640px)');

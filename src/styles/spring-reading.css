@@ -87,6 +87,8 @@
 .rd-prose th, .rd-prose td { padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--hair); }
 .rd-prose th { font-weight: 600; color: var(--deep); background: var(--sky); }
 .rd-prose td:first-child { white-space: nowrap; color: var(--river-deep); font-variant-numeric: tabular-nums; }
+/* on a phone a long date wraps and a very long word breaks, or the table is wider than the screen */
+@media (max-width: 640px) { .rd-prose td:first-child { white-space: normal; } .rd-prose td + td { overflow-wrap: anywhere; } }
 .rd-prose .table-wrap { overflow-x: auto; }
 .rd-prose img { max-width: 100%; height: auto; border-radius: var(--r); }
 .rd-prose hr { border: 0; height: 1px; background: var(--hair); }

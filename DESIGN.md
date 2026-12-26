@@ -262,8 +262,9 @@ Within sections, the forms are: a centred hero; a five-across stone row with odd
 
 Responsive behaviour:
 - **1179px and below:** the river straightens into a fixed left rail (18px in), the wide frame becomes full width minus gutters, section content shifts right 34px to clear the rail, the part grid goes to three columns.
+- **1000px and below:** the industry pebbles become a horizontal scroll-snap strip with the arrows under it (eight columns are narrower than "Transportation" there).
 - **900px and below:** the header nav becomes a menu button with a drop panel; spreads, the industry stage, the feature card and the pool become single column; stones auto-fit at 150px; footer goes to two columns.
-- **640px and below:** body drops to 16px, header to 64px, every river rail and the scene river are hidden and content uses the full width (owner decision, 13 Oct 2026: "no river anywhere" on phones; base.css collapses each rail grid to one column); stones and parts become rows (circle left, text right); industry pebbles become a horizontal scroll-snap strip; the email form stacks with a full-width button. Both hero buttons stay above the fold on phone.
+- **640px and below:** body drops to 16px, header to 64px, every river rail and the scene river are hidden and content uses the full width (owner decision, 13 Oct 2026: "no river anywhere" on phones; base.css collapses each rail grid to one column); stones and parts become rows (circle left, text right); the email form stacks with a full-width button. Both hero buttons stay above the fold on phone.
 
 **The River Lane Rule.** Nothing but the river lives in the left lane. Content clears the rail at every breakpoint.
 

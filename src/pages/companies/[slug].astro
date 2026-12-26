@@ -50,16 +50,19 @@ const hasAbout = !!org.description || industries.length + subs.length + goals.le
 const hasTeam = org.team.length > 0;
 const rel = 'noopener nofollow ugc';
 
+// country names in A to Z order (they are stored by code)
+const countryNames = (codes: string[]) => codes.map(countryName).filter((s): s is string => !!s).sort((a, b) => a.localeCompare(b, 'en'));
+
 const listings = org.listings.map((l) => ({
   ...l,
   subs: l.tags.sub.map(subName).filter((s): s is string => !!s),
-  serves: l.tags.serves.map(countryName).filter((s): s is string => !!s),
+  serves: countryNames(l.tags.serves),
   pricing: pricingLabel(l.pricingModel),
   certs: l.certifications.map((c) => ({ name: c.name, expired: c.expired })),
 }));
 // new on 12 Oct: legal name, countries operated in, certifications (expired ones say so), gallery, research, case
 // studies, social links, last updated
-const operates = org.tags.operates.map(countryName).filter((s): s is string => !!s);
+const operates = countryNames(org.tags.operates);
 const certs = org.certifications.map((c) => ({ ...c, status: certStatus(c) }));
 const updated = org.updatedAt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 // social links carry the site's own UI marks (the footer's inline sprite); Facebook has none there, so a plain link mark

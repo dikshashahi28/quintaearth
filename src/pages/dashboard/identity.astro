@@ -44,7 +44,7 @@ const isOwner = data.role === 'owner';
 const latest = checks[0] ?? null;
 const idState = identityState(org);
 // a lapsed check (a year passed, or the name, legal name or website domain changed) asks for a re-check
-const state = idState === 'checked' ? 'approved' : latest?.status === 'pending' ? 'pending' : idState === 'recheck' ? 'recheck' : latest?.status === 'rejected' ? 'rejected' : 'none';
+const state = idState === 'checked' ? 'approved' : latest?.status === 'pending' ? 'pending' : latest?.status === 'rejected' ? 'rejected' : idState;
 const list = latest && state === 'pending' ? checklist(latest, org.website) : null;
 const flashText = ({ 'code-sent': 'Code sent. Check that inbox.', 'email-ok': 'Business email confirmed.', 'site-ok': 'Website ownership confirmed.' } as Record<string, string>)[Astro.url.searchParams.get('flash') ?? ''] ?? null;
 const lapsedWhy = org.identityLapsed === 'name' ? 'the company name changed' : org.identityLapsed === 'legal-name' ? 'the legal name changed' : org.identityLapsed === 'domain' ? 'the website domain changed' : 'a year has passed';
@@ -71,7 +71,7 @@ const showForm = isOwner && (state === 'none' || state === 'rejected' || state =
 <Dashboard ctx={ctx} current="identity" title="Identity check" crumbs={[{ label: 'Identity check' }]}>
   <div class="formw">
     <FormStatus error={formError ?? proofError} saved={flashText} />
-    {state === 'recheck' && <p class="notice" role="status" data-identity="recheck">Re-check needed: {lapsedWhy}. “Identity checked” is not shown until it is checked again.</p>}
+    {idState === 'recheck' && (state === 'recheck' || state === 'rejected') && <p class="notice" role="status" data-identity="recheck">Re-check needed: {lapsedWhy}. “Identity checked” is not shown until it is checked again.</p>}
 
     <section class="sec">
       {state === 'approved' ? (

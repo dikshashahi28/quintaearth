@@ -64,8 +64,6 @@ if (removed?.data) return Astro.redirect(removed.data.removed === user.id ? '/da
 const data = ctx.company ? await companyForEditor(user.id, ctx.company.id) : null;
 const msg = (e: { code?: string; message?: string } | undefined) => actionErrorMessage(e);
 
-const errors: Record<string, string[] | undefined> = updated?.error && isInputError(updated.error) ? updated.error.fields : {};
-const detailsError = updated?.error && !isInputError(updated.error) ? msg(updated.error) : null;
 const logoMessage = logoSet?.error && isInputError(logoSet.error) ? 'Choose a logo first.' : msg(logoSet?.error ?? logoRemoved?.error);
 const inviteErrors: Record<string, string[] | undefined> = invited?.error && isInputError(invited.error) ? invited.error.fields : {};
 const inviteMessage = invited?.error && !isInputError(invited.error) ? msg(invited.error) : null;
@@ -81,6 +79,13 @@ let sent: FormData | null = null;
 if ((updated?.error || invited?.error || certAdded?.error) && Astro.request.method === 'POST') {
   try { sent = await Astro.request.formData(); } catch { sent = null; }
 }
+// removed from the team while the editor was open: say so, and never put that company's text in another one's form
+const sentTo = sent?.get('organizationId');
+const offTeam = !!sentTo && !ctx.companies.some((c) => c.id === sentTo);
+if (offTeam) sent = null;
+const errors: Record<string, string[] | undefined> = !offTeam && updated?.error && isInputError(updated.error) ? updated.error.fields : {};
+const detailsError = offTeam ? 'You are no longer on this company’s team, so your changes were not saved.'
+  : updated?.error && !isInputError(updated.error) ? msg(updated.error) : null;
 const fromForm = !!updated?.error && !!sent;
 const org = data?.org;
 const text = (k: string, stored: string | number | null | undefined) => (fromForm ? String(sent!.get(k) ?? '') : stored == null ? '' : String(stored));
@@ -143,6 +148,7 @@ const pending = (data?.invites ?? []).filter((i) => i.expiresAt.getTime() > now)
 
   {!data || !org || !v ? (
     <div class="formw">
+      <FormStatus error={detailsError} />
       <EmptyState title="Company page" note="No company page yet.">
         <form class="form" method="POST" action={actions.company.create}>
           <FormStatus error={createMessage} />

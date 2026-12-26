@@ -21,12 +21,18 @@ interface Props {
   /** the thread's own page, e.g. /dashboard/enquiries/<id> */
   base: string;
   error?: { body?: string; form?: string };
+  /** a reply that was typed but not sent */
+  draft?: string;
+  /** what just happened, when the page answers without a redirect */
+  note?: string;
   class?: string;
   /** the viewer has not read it yet: once shown, the page posts enquiries.markRead (the GET itself changes nothing) */
   unread?: boolean;
 }
-const { enquiry, messages, side, viewerId, companyName, listing, names, base, error = {}, class: cls, unread = false } = Astro.props;
+const { enquiry, messages, side, viewerId, companyName, listing, names, base, error = {}, draft = '', note, class: cls, unread = false } = Astro.props;
 const closed = enquiry.status === 'closed';
+// the reply box of a closed enquiry; draft.ts shows it when it puts text back
+const away = closed && !draft ? { hidden: true, 'data-draft-only': '' } : {};
 const reply = `${base}${String(actions.enquiries.reply)}`;
 const setStatus = `${base}${String(actions.enquiries.setStatus)}`;
 const me = Astro.locals.user?.name ?? '';
@@ -73,36 +79,35 @@ const field = `reply-${enquiry.id}`;
     <div class="rc" aria-hidden="true"><span class="bead" data-eq-bead></span></div>
     <div class="eq-end">
       {error.form && <p class="form-status bad" role="alert">{error.form}</p>}
-      {closed ? (
-        <div class="eq-closed">
-          <p class="notice">This enquiry is closed.</p>
-          {side === 'company' && (
-            <form method="POST" action={setStatus}>
-              <input type="hidden" name="enquiryId" value={enquiry.id}>
-              <input type="hidden" name="status" value="open">
-              <button class="tlink" type="submit">Reopen</button>
-            </form>
-          )}
+      {note && <p class="notice" role="status" data-focus>{note}</p>}
+      {/* one form, open or closed: a closed enquiry shows the box only for a reply that was typed but not sent, and
+          closing or reopening posts that text too, so the page can show it again */}
+      <form class="eq-reply" method="POST" action={reply}>
+        <input type="hidden" name="enquiryId" value={enquiry.id}>
+        <div class="eq-field" {...away}>
+          <label for={field}>{closed ? 'Your reply, not sent' : 'Reply'}</label>
+          <textarea class="eq-area" id={field} name="body" placeholder="Write a reply" required maxlength="4000"
+            aria-invalid={error.body ? 'true' : undefined} aria-describedby={closed ? `${field}-hint` : `${field}-error`} data-eq-body>{draft}</textarea>
+          {closed
+            ? <p class="hint" id={`${field}-hint`}>{side === 'company' ? 'Reopen the enquiry to send it.' : 'Copy it, or send it if the enquiry is reopened.'}</p>
+            : <p class="eq-err" id={`${field}-error`}>{error.body}</p>}
         </div>
-      ) : (
-        <form class="eq-reply" method="POST" action={reply}>
-          <input type="hidden" name="enquiryId" value={enquiry.id}>
-          <div class="eq-field">
-            <label for={field}>Reply</label>
-            <textarea class="eq-area" id={field} name="body" placeholder="Write a reply" required maxlength="4000"
-              aria-invalid={error.body ? 'true' : undefined} aria-describedby={`${field}-error`} data-eq-body></textarea>
-            <p class="eq-err" id={`${field}-error`}>{error.body}</p>
-          </div>
-          <div class="eq-send">
+        {!(closed && side === 'company') && (
+          <div class="eq-send" {...away}>
             <button class="eq-btn" type="submit">Send reply<svg viewBox="0 0 256 256" aria-hidden="true"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></button>
           </div>
-          {side === 'company' && (
-            <div class="eq-closeline">
-              <button class="tlink eq-close" type="submit" formaction={setStatus} formnovalidate name="status" value="closed" data-eq-close>Mark as closed</button>
-            </div>
-          )}
-        </form>
-      )}
+        )}
+        {closed ? (
+          <div class="eq-closed">
+            {!draft && <p class="notice">This enquiry is closed.</p>}
+            {side === 'company' && <button class="tlink" type="submit" formaction={setStatus} formnovalidate name="status" value="open">Reopen</button>}
+          </div>
+        ) : side === 'company' && (
+          <div class="eq-closeline">
+            <button class="tlink eq-close" type="submit" formaction={setStatus} formnovalidate name="status" value="closed" data-eq-close>Mark as closed</button>
+          </div>
+        )}
+      </form>
     </div>
   </div>
 </article>

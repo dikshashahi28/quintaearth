@@ -33,8 +33,8 @@
     focus(sum);
   } else if (status) {
     focus(status);
-  } else if (['saved', 'flash'].some((k) => new URLSearchParams(location.search).has(k))) {
-    const note = main?.querySelector<HTMLElement>('.notice[role="status"]');
+  } else if (main?.querySelector('.notice[data-focus]') || ['saved', 'flash'].some((k) => new URLSearchParams(location.search).has(k))) {
+    const note = main?.querySelector<HTMLElement>('.notice[data-focus]') ?? main?.querySelector<HTMLElement>('.notice[role="status"]');
     if (note) focus(note);
   }
 </script>

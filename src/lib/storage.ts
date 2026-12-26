@@ -7,6 +7,7 @@ import { eq, sql } from 'drizzle-orm';
 import { env } from 'cloudflare:workers';
 import { db, schema } from '../db/client';
 import type { FILE_PURPOSES } from '../db/schema/trade';
+import { stripImageMetadata } from './image-metadata';
 
 type Purpose = (typeof FILE_PURPOSES)[number];
 
@@ -46,11 +47,13 @@ export async function putFile(file: File, purpose: Purpose, owner: Owner, limit?
   const rule = rules[purpose];
   if (!file || file.size === 0) throw new ActionError({ code: 'BAD_REQUEST', message: 'Choose a file.' });
   if (file.size > rule.maxBytes) throw new ActionError({ code: 'BAD_REQUEST', message: `Files can be up to ${rule.maxBytes / 1024 / 1024} MB.` });
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const type = sniff(bytes);
-  if (!type || !rule.types.includes(type)) {
+  const upload = new Uint8Array(await file.arrayBuffer());
+  const type = sniff(upload);
+  const bytes = type === 'application/pdf' ? upload : type ? stripImageMetadata(upload, type) : null;
+  if (!type || !rule.types.includes(type) || !bytes) {
     throw new ActionError({ code: 'BAD_REQUEST', message: rule.types.includes('application/pdf') ? 'Use a JPG, PNG, WebP or PDF file.' : 'Use a JPG, PNG or WebP image.' });
   }
+  if (bytes.byteLength > rule.maxBytes) throw new ActionError({ code: 'BAD_REQUEST', message: `Files can be up to ${rule.maxBytes / 1024 / 1024} MB.` });
   const key = `${purpose}/${crypto.randomUUID()}.${ext[type]}`;
   const name = (file.name || `file.${ext[type]}`).replace(/[^\p{L}\p{N} ._()-]/gu, '_').slice(0, 120);
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });

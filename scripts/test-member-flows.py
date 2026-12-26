@@ -86,6 +86,12 @@ def sql(q):
     out = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True).stdout
     return json.loads(out)[0]['results']
 
+def identity_review_fields(admin, check_id):
+    status, _, body = admin.req('GET', f'/admin?check={check_id}')
+    version = re.search(rb'name="reviewHash" value="([0-9a-f]{64})"', body)
+    assert status == 200 and version, f'Cannot open identity review {check_id} ({status})'
+    return {'checkId': check_id, 'reviewHash': version[1].decode()}
+
 def login(u, kind, company=''):
     u.form('/signin?_action=account.sendSignInLink', {'email': u.email, 'next': '/dashboard'})
     st, h, _ = follow_link(u, link_in(outbox(u.email)))
@@ -93,10 +99,12 @@ def login(u, kind, company=''):
     # a successful POST answers 303 (Grok 14); it was 302 before 11 Oct
     return st == 303 and h['Location'].endswith('/dashboard')
 
-def png(w=2, h=2):
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+
+def png(w=2, h=2, extra=b''):
     raw = b''.join(b'\x00' + b'\x80\xa0\x60' * w for _ in range(h))
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+    return b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + extra + png_chunk(b'IDAT', zlib.compress(raw)) + png_chunk(b'IEND', b'')
 PDF = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'
 FAKE = b'<html><script>alert(1)</script></html>'
 
@@ -170,7 +178,7 @@ LID = j.get('id') if st == 200 else None
 check('listings.save create', st == 200 and LID, f'{st} {j}')
 codes = [r['iso'] for r in [{'iso': c} for c in re.findall(r"iso: '([A-Z]{2})'", open(REPO + '/src/data/countries.ts').read())]][:60]
 # uploads up to the stated limits get through (Astro's default action body limit is 1 MB)
-st, j = A.action('listings.setPhoto', {'listingId': LID}, {'photo': ('big.png', 'image/png', png() + b'\0' * (3 * 1024 * 1024))})
+st, j = A.action('listings.setPhoto', {'listingId': LID}, {'photo': ('big.png', 'image/png', png(extra=png_chunk(b'tEXt', b'Comment\0' + b'x' * (3 * 1024 * 1024))))})
 check('3 MB listing photo accepted', st == 200, f'{st}')
 st, j = A.action('listings.addEvidence', {'listingId': LID}, {'file': ('big.pdf', 'application/pdf', PDF + b'%' * (8 * 1024 * 1024))})
 check('8 MB evidence accepted', st == 200, f'{st}')
@@ -415,15 +423,16 @@ sql(f"update user set role='admin' where email='{C.email}'")
 C2 = User('admin'); C2.email = C.email
 C2.form('/signin?_action=account.sendSignInLink', {'email': C2.email}); follow_link(C2, link_in(outbox(C2.email)))
 check('admin can open identity doc', C2.req('GET', f'/files/{idkey}')[0] == 200, '')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'rejected'})
+CID_REVIEW = identity_review_fields(C2, CID)
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'rejected'})
 check('reject without reason -> 400', st == 400, f'{st}')
 # Phase 2: the admin works from a fixed checklist; approval needs it complete (registration + business email + website,
 # or a short call for what is missing). This request's email is not on the website's domain, so the call stands in.
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved'})
 check('Phase 2: approval with the checklist incomplete -> 400', st == 400 and 'checklist' in json.dumps(j), f'{st} {j}')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
 check('admin approves', st == 200, f'{st} {j}')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
 check('decided twice -> 409', st == 409, f'{st}')
 st, _, b = anon.req('GET', '/directory?checked=1')
 check('checked filter now includes company', OSLUG.encode() in b, '')
@@ -546,8 +555,9 @@ ts = [threading.Thread(target=lambda: ic.append(A.action('identity.request', {'o
 n_pending = sql(f"select count(*) n from identity_checks where organization_id='{OID}' and status='pending'")[0]['n']
 check('5 parallel identity requests: one pending, the rest 409', n_pending == 1 and ic.count(200) == 1 and ic.count(409) == 4, f'{sorted(ic)} pending={n_pending}')
 CID2 = sql(f"select id from identity_checks where organization_id='{OID}' and status='pending'")[0]['id']
+CID2_REVIEW = identity_review_fields(C2, CID2)
 rc = []
-ts = [threading.Thread(target=lambda d=d: rc.append((d, C2.action('identity.review', {'checkId': CID2, 'decision': d, 'reason': 'Need the certificate.', 'registration': 'on', 'call': 'on'})[0]))) for d in ('approved', 'rejected') * 3]
+ts = [threading.Thread(target=lambda d=d: rc.append((d, C2.action('identity.review', {**CID2_REVIEW, 'decision': d, 'reason': 'Need the certificate.', 'registration': 'on', 'call': 'on'})[0]))) for d in ('approved', 'rejected') * 3]
 [t.start() for t in ts]; [t.join() for t in ts]
 won = [d for d, st in rc if st == 200]
 row = sql(f"select c.status, o.identity_checked_at from identity_checks c join organizations o on o.id=c.organization_id where c.id='{CID2}'")[0]
@@ -975,9 +985,10 @@ check('identity: website check with no TXT record or meta tag -> 400, logged as 
 st, _, b = Bu.req('GET', f'/dashboard/identity?org={NCID}')
 check('identity: the owner sees the checklist and the TXT/meta value to publish', st == 200 and b'data-checklist' in b and b'quintaearth-verify=' in b, f'{st}')
 NCHK = sql(f"select id from identity_checks where organization_id='{NCID}' and status='pending'")[0]['id']
-st, j = C2.action('identity.tick', {'checkId': NCHK, 'item': 'registration', 'done': 'on', 'note': 'Matched on the MCA register'})
-st2, j2 = C2.action('identity.review', {'checkId': NCHK, 'decision': 'approved'})
-st3, j3 = C2.action('identity.review', {'checkId': NCHK, 'decision': 'approved', 'call': 'on'})
+NCHK_REVIEW = identity_review_fields(C2, NCHK)
+st, j = C2.action('identity.tick', {**NCHK_REVIEW, 'item': 'registration', 'done': 'on', 'note': 'Matched on the MCA register'})
+st2, j2 = C2.action('identity.review', {**NCHK_REVIEW, 'decision': 'approved'})
+st3, j3 = C2.action('identity.review', {**NCHK_REVIEW, 'decision': 'approved', 'call': 'on'})
 check('identity: registration ticked + email confirmed is not enough without website or call (400); with the call, approved', st == 200 and st2 == 400 and st3 == 200, f'{st} {st2} {st3} {j3}')
 acts = [r['action'] for r in sql(f"select action from audit_log where subject_id='{NCHK}' order by created_at")]
 check('identity: every step is in the audit log (who, what, result)', all(a in acts for a in ['requested', 'email-code-sent', 'email', 'website', 'registration', 'call', 'approved']), str(acts))
@@ -1067,16 +1078,18 @@ check('fix 2: the "make the file public" box is shown to owners only', b'name="f
 
 # 3: email and website ticks are bound to the domain they proved
 NCHK3 = sql(f"select id from identity_checks where organization_id='{NCID}' and status='pending'")[0]['id']
+NCHK3_REVIEW = identity_review_fields(C2, NCHK3)
 RDOM = f'race{RUN}.example'
 sql(f"update identity_checks set email_verified_at={NOWMS}, email_domain='{RDOM}', site_verified_at={NOWMS}, site_method='dns', site_domain='elsewhere{RUN}.example' where id='{NCHK3}'")
-C2.action('identity.tick', {'checkId': NCHK3, 'item': 'registration', 'done': 'on'})
-st1, j1 = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'approved'})
+C2.action('identity.tick', {**NCHK3_REVIEW, 'item': 'registration', 'done': 'on'})
+st1, j1 = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'approved'})
 check('fix 3: a website proof made on another domain does not count (approval 400)', st1 == 400, f'{st1} {j1}')
 sql(f"update identity_checks set site_domain='{RDOM}' where id='{NCHK3}'")
 _, _, bi = Bu.req('GET', f'/dashboard/identity?org={NCID}')
 st2, j2 = Bu.action('company.update', {'organizationId': NCID, 'name': f'Race Co {RUN}', 'website': f'moved{RUN}.example', 'legalName': f'Race Co {RUN} Pvt Ltd'})
 row = sql(f"select email_verified_at e, email_domain ed, site_verified_at s, site_domain sd from identity_checks where id='{NCHK3}'")[0]
-st3, j3 = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'approved'})
+NCHK3_REVIEW = identity_review_fields(C2, NCHK3)
+st3, j3 = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'approved'})
 check('fix 3: a new website domain clears the email and website proofs of the pending request (logged); approval then 400',
       st2 == 200 and row == {'e': None, 'ed': None, 's': None, 'sd': None} and st3 == 400
       and sql(f"select count(*) n from audit_log where subject_id='{NCHK3}' and action='domain-changed'")[0]['n'] == 1, f'{st2} {row} {st3}')
@@ -1085,8 +1098,8 @@ check('fix 3: the checklist compares the proved domains with the website (source
 
 # 4: an admin cannot review their own company (identity tick/review, wording review)
 sql(f"insert into members (organization_id, user_id, role, created_at) select '{NCID}', id, 'member', {NOWMS} from user where email='{C.email}'")
-st1, _ = C2.action('identity.tick', {'checkId': NCHK3, 'item': 'call', 'done': 'on'})
-st2, _ = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'rejected', 'reason': 'Own company.'})
+st1, _ = C2.action('identity.tick', {**NCHK3_REVIEW, 'item': 'call', 'done': 'on'})
+st2, _ = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'rejected', 'reason': 'Own company.'})
 st, j = Bu.action('listings.save', {'organizationId': NCID, 'name': f'Eco pump {RUN}', 'kind': 'product', 'status': 'published', 'description': 'An eco pump.'})
 EP = j.get('id') if st == 200 else ''
 eph = sql(f"select green_hash h from listings where id='{EP}'")[0]['h']
@@ -1100,7 +1113,7 @@ check('fix 4: an admin on the company\'s team cannot tick, decide its identity c
 sql(f"delete from members where organization_id='{NCID}' and user_id=(select id from user where email='{C.email}')")
 st5, _ = C2.action('moderation.review', {'type': 'listing', 'id': EP, 'hash': eph, 'decision': 'approved'})
 check('fix 4: off the team, the same admin can decide it', st5 == 200, f'{st5}')
-C2.action('identity.review', {'checkId': NCHK3, 'decision': 'rejected', 'reason': 'Test done.'})
+C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'rejected', 'reason': 'Test done.'})
 
 # 5: the old 201-1000 size is cleared (not guessed); a public company with no size is asked to pick one first
 mig = open(REPO + '/migrations/0006_phase2_profiles.sql').read()
@@ -1160,6 +1173,286 @@ secs = len(re.findall(rb'<section class="pp-part pp-sec', b9))
 bio = 1 if b'class="pp-bio' in b9 else 0
 check('fix 9: person page: Works at, Industries, Services, Open to, Languages and Works on each have a bead on the rail',
       secs >= 5 and rails == secs + bio and b'data-works-at' in b9 and b'data-languages' in b9 and b'data-goals' in b9 and b'pp-side' not in b9, f'rails={rails} secs={secs} bio={bio}')
+
+# --- Identity checked review regressions ---
+
+older_org = A.action('company.create', {'name': f'Older Review {RUN}'})[1]['id']
+review_org = A.action('company.create', {'name': f'Current Review {RUN}'})[1]['id']
+review_request = {'organizationId': review_org, 'registrationNumber': f'QA{RUN}', 'registrationCountry': 'IN', 'workEmail': 'ops@example.com'}
+older_check = A.action('identity.request', {**review_request, 'organizationId': older_org})[1]['id']
+review_id = A.action('identity.request', review_request)[1]['id']
+review_fields = identity_review_fields(C2, review_id)
+review_url = f'/admin?check={review_id}'
+draft_note = 'Keep the review note.'
+draft = {**review_fields, 'reason': draft_note, 'registration': 'on'}
+status, _, body = C2.form(f'{review_url}&_action=identity.review', {**draft, 'decision': 'approved'})
+check('identity review: refused approval keeps the selected request, note and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body and draft_note.encode() in body
+      and re.search(rb'name="registration"[^>]* checked', body) and b'Finish the checklist first' in body)
+status, _, body = C2.form(f'{review_url}&_action=identity.review', {**review_fields, 'decision': 'rejected', 'call': 'on'})
+check('identity review: asking without a note keeps the selected request and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body
+      and re.search(rb'name="call"[^>]* checked', body) and b'Say what is missing' in body)
+status, _, body = C2.form(f'{review_url}&_action=identity.tick', {**draft, 'tick': 'invalid'})
+check('identity review: refused tick keeps the selected request, note and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body and draft_note.encode() in body
+      and re.search(rb'name="registration"[^>]* checked', body))
+status, _, body = C2.form(f'{review_url}&_action=identity.tick', {**draft, 'tick': 'call-on'})
+check('identity review: saving a checklist tick keeps the draft and records the tick',
+      status == 200 and draft_note.encode() in body and re.search(rb'name="registration"[^>]* checked', body)
+      and b'data-item="call" data-done="1"' in body)
+status, _, body = C2.req('GET', '/admin?check=missing-review')
+check('identity review: missing request shows a notice and selects nothing',
+      status == 200 and b'This request is no longer waiting for review' in body and b'id="identity-review"' not in body)
+
+renamed = {'organizationId': review_org, 'name': f'Current Review Renamed {RUN}'}
+save_status, _ = A.action('company.update', renamed)
+status, response = C2.action('identity.tick', {**review_fields, 'item': 'registration', 'done': 'on'})
+check('identity review: a rename before a tick refuses the stale form',
+      save_status == 200 and status == 409 and 'company changed its details' in json.dumps(response))
+review_fields = identity_review_fields(C2, review_id)
+tick_statuses = [C2.action('identity.tick', {**review_fields, 'item': item, 'done': 'on'})[0] for item in ('registration', 'call')]
+renamed['legalName'] = f'Registered Review Company {RUN}'
+save_status, _ = A.action('company.update', renamed)
+row = sql(f"select registration_checked_at, registration_checked_by, call_done_at, call_done_by from identity_checks where id='{review_id}'")[0]
+audit_count = sql(f"select count(*) n from audit_log where subject_id='{review_id}' and action='review-details-changed'")[0]['n']
+check('identity review: changing the name or legal name clears existing admin ticks and records the change',
+      tick_statuses == [200, 200] and save_status == 200 and all(value is None for value in row.values()) and audit_count == 2)
+status, response = C2.action('identity.review', {**review_fields, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+row = sql(f"select c.status, o.identity_checked_at from identity_checks c join organizations o on o.id=c.organization_id where c.id='{review_id}'")[0]
+decisions = sql(f"select count(*) n from audit_log where subject_id='{review_id}' and action='approved'")[0]['n']
+check('identity review: a stale approval writes neither a decision nor a badge nor an audit entry',
+      status == 409 and 'company changed its details' in json.dumps(response) and row == {'status': 'pending', 'identity_checked_at': None} and decisions == 0)
+
+review_fields = identity_review_fields(C2, review_id)
+status, _ = C2.action('identity.review', {**review_fields, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+status2, _, body = C2.req('GET', review_url)
+older_state = sql(f"select status from identity_checks where id='{older_check}'")[0]['status']
+check('identity review: fresh approval affects only this company and reopening the decided request selects nothing',
+      status == 200 and status2 == 200 and older_state == 'pending' and b'This request is no longer waiting for review' in body and b'id="identity-review"' not in body)
+
+save_status, _ = A.action('company.update', {**renamed, 'website': 'new-review.example'})
+recheck_status, response = A.action('identity.request', review_request)
+recheck_fields = identity_review_fields(C2, response['id'])
+reason = 'Please attach the current registration certificate.'
+reject_status, _ = C2.action('identity.review', {**recheck_fields, 'decision': 'rejected', 'reason': reason})
+status, _, body = A.req('GET', f'/dashboard/identity?org={review_org}')
+resend_status, _ = A.action('identity.request', review_request)
+check('identity review: a rejected re-check shows the decision and note and accepts another request',
+      [save_status, recheck_status, reject_status, status, resend_status] == [200] * 5
+      and b'Re-check needed' in body and b'We could not complete the check.' in body and reason.encode() in body and b'Send again' in body)
+
+# --- Member upload privacy and password strength ---
+
+P7 = User('privacy')
+strength_message = 'Choose a harder-to-guess password, such as a few unrelated words.'
+welcome_path = '/welcome?_action=account.chooseAccountType'
+password_path = '/dashboard/password?_action=account.setPassword'
+weak_passwords = {
+    'repeated character': 'aaaaaaaaaa', 'repeated pattern': 'teacupteacup!', 'digits': '1234567890',
+    'alphabet run': 'abcdefghij', 'keyboard run': 'qazwsxedcrfvtgbyhn',
+    'common password with suffix': 'PaSsWoRd12!!', 'member email': P7.email,
+    'email local part with suffix': P7.email.split('@')[0] + '123!', 'member name with suffix': 'Privacy-Test23!',
+    'member given name with suffix': 'Privacy123!',
+    'common password with prefix': '123password', 'common password with a symbol': 'P@ssword123!', 'common password twice': 'password password', 'site name with suffix': 'QuintaEarth1!',
+}
+
+def privacy_link(user, ip):
+    status = act_from(user, 'account.sendSignInLink', {'email': user.email, 'next': '/dashboard'}, ip)
+    assert status == 200, status
+    return follow_link(user, link_in(outbox(user.email)))
+
+st, h, _ = privacy_link(P7, '198.51.100.47')
+check('strength: new member reaches welcome', st == 303 and h.get('Location', '').startswith('/welcome'))
+setup = {'name': 'Privacy Test', 'type': 'individual'}
+for label, secret in weak_passwords.items():
+    st, err = P7.action('account.chooseAccountType', {**setup, 'password': secret})
+    check(f'strength: welcome refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+st, _, b = P7.form(welcome_path, {**setup, 'password': weak_passwords['digits']})
+check('strength: welcome shows the password error', st == 400 and strength_message.encode() in b)
+welcome_pw = 'meadow covers silver pebbles'
+check('strength: welcome accepts a passphrase', P7.form(welcome_path, {**setup, 'password': welcome_pw})[0] == 303)
+Q7 = User('privacysecond')
+privacy_link(Q7, '198.51.100.47')
+check('strength: welcome accepts a second passphrase',
+      Q7.form(welcome_path, {**setup, 'password': 'juniper found a kettle'})[0] == 303)
+S7 = User('privacychange')
+S7.email = P7.email
+check('strength: welcome password signs in', pw_signin(S7, welcome_pw)[0] == 303)
+sql(f"update session set created_at=0 where user_id=(select id from user where email='{P7.email}')")
+for label, secret in weak_passwords.items():
+    st, err = S7.action('account.setPassword', {'current': welcome_pw, 'password': secret})
+    check(f'strength: dashboard refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+st, _, b = S7.form(password_path, {'current': welcome_pw, 'password': weak_passwords['digits']})
+check('strength: dashboard shows the password error', st == 400 and strength_message.encode() in b)
+previous = welcome_pw
+for secret in ('wind gathers green paper', 'lamp-harbour-maple'):
+    check('strength: dashboard accepts a passphrase', S7.form(password_path, {'current': previous, 'password': secret})[0] == 303)
+    previous = secret
+R7 = User('privacyreset')
+R7.email = P7.email
+st, h, _ = privacy_link(R7, '198.51.100.47')
+check('strength: email-link reset reaches the password page', st == 303 and h.get('Location', '').startswith('/dashboard/password'))
+for label, secret in weak_passwords.items():
+    st, err = R7.action('account.setPassword', {'password': secret})
+    check(f'strength: email-link reset refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+for secret in ('tidal arches under fog', 'a dish for sea glass'):
+    check('strength: reset accepts a passphrase', R7.form(password_path, {'password': secret})[0] == 303)
+for path in ('sign-up/email', 'change-password', 'request-password-reset', 'reset-password', 'set-password'):
+    st, _, _ = R7.req('POST', f'/api/auth/{path}', b'{}', {'Content-Type': 'application/json'})
+    check(f'strength: library endpoint {path} is closed even when signed in', st == 404, str(st))
+legacy = weak_passwords['repeated character']
+legacy_hash = subprocess.check_output(['node', '--experimental-strip-types', '--input-type=module', '-e',
+    "import {hashPassword} from './src/lib/password.ts'; console.log(await hashPassword(process.argv[1]));", legacy],
+    cwd=REPO, text=True).strip()
+sql(f"update account set password='{legacy_hash}' where provider_id='credential' and user_id=(select id from user where email='{P7.email}')")
+L7 = User('privacylegacy')
+L7.email = P7.email
+check('strength: a weak password saved before the policy still signs in', pw_signin(L7, legacy)[0] == 303)
+
+# The TIFF directory holds orientation and a second tag (ImageDescription) that must be removed.
+tiff = b'II' + struct.pack('<HIH', 42, 8, 2) + struct.pack('<HHII', 274, 3, 1, 6)
+tiff += struct.pack('<HHII', 270, 2, 12, 38) + b'\0' * 4 + b'private-tag\0'
+test_png = png(extra=png_chunk(b'eXIf', tiff) + png_chunk(b'tEXt', b'Comment\0private-text'))
+orientation_only = b'II' + struct.pack('<HIH', 42, 8, 1) + struct.pack('<HHII', 274, 3, 1, 6) + b'\0' * 4
+expected_png = png(extra=png_chunk(b'eXIf', orientation_only))
+check('image privacy: test profile published', L7.action('profile.update', {'name': 'Privacy Test', 'published': 'on'})[0] == 200)
+st, j = L7.action('profile.setPhoto', files={'photo': ('privacy.png', 'image/png', test_png)})
+photo_key = j.get('key', '') if st == 200 else ''
+status, _, public_png = anon.req('GET', f'/files/{photo_key}')
+check('image privacy: public PNG carries only orientation and original image data', st == 200 and status == 200 and public_png == expected_png)
+size = sql(f"select size from files where key='{photo_key}'")
+check('image privacy: recorded size matches the downloaded bytes', size == [{'size': len(expected_png)}])
+st, j = A.action('listings.addEvidence', {'listingId': L2}, {'file': ('private.png', 'image/png', test_png)})
+evidence_key = j.get('key', '') if st == 200 else ''
+check('image privacy: private evidence image is cleaned too',
+      st == 200 and A.req('GET', f'/files/{evidence_key}')[2] == expected_png and anon.req('GET', f'/files/{evidence_key}')[0] == 404)
+if evidence_key:
+    A.action('listings.removeEvidence', {'key': evidence_key})
+for kind, broken in (
+    ('truncated', test_png[:-1]), ('oversized chunk claim', test_png[:8] + b'\xff' * 4 + test_png[12:]),
+):
+    st, j = L7.action('profile.setPhoto', files={'photo': ('broken.png', 'image/png', broken)})
+    check(f'image privacy: rejects {kind} PNG', st == 400 and isinstance(j, dict) and 'JPG, PNG or WebP' in j.get('message', ''))
+check('image privacy: malformed uploads leave the public photo intact', anon.req('GET', f'/files/{photo_key}')[2] == expected_png)
+# some phones and editors leave bytes after the end of the image: the photo is taken, the extra bytes are not published
+st, j = L7.action('profile.setPhoto', files={'photo': ('trailing.png', 'image/png', test_png + b'private-text')})
+check('image privacy: bytes after the end of a PNG are never published',
+      st == 200 and j.get('key') != photo_key and anon.req('GET', f'/files/{j.get("key", "")}')[2] == expected_png)
+
+# --- lost work (26 Dec): a session that ends mid-form, a reply to an enquiry closed meanwhile, list entries that do not fit ---
+BUPW = f'later-{RUN}-password'  # the buyer's password since the password checks above
+ENC = {'Content-Type': 'application/x-www-form-urlencoded'}
+def after_end(path, fields):
+    # signs in as the buyer, signs that session out, then posts with the cookies the browser still holds
+    u = User('ended')
+    u.email = Bu.email
+    pw_signin(u, BUPW)
+    live = u.req('GET', '/dashboard')[0]
+    held = '; '.join(f'{c.name}={c.value}' for c in u.jar)
+    u.form('/signout', {})
+    st, h, b = User('held').req('POST', path, urllib.parse.urlencode(fields).encode(), {**ENC, 'Cookie': held})
+    return (st if live == 200 and 'qe.session_token' in held else f'was not signed in ({live})'), h, b
+def headline(): return sql(f"select p.headline h from profiles p join user u on u.id=p.user_id where u.email='{Bu.email}'")[0]['h']
+h0 = headline()
+st, h, _ = after_end('/dashboard/profile?_action=profile.update', {'name': 'Asha R. Rao', 'headline': f'Typed late {RUN}'})
+loc = h.get('Location') or ''
+check('lost work: a save after the session ended -> sign-in, told why, back to the clean page; nothing saved',
+      st == 303 and loc == '/signin?next=%2Fdashboard%2Fprofile&ended=1' and headline() == h0, f'{st} {loc}')
+st, _, b = anon.req('GET', loc)
+st2, _, b2 = anon.req('GET', '/signin?next=%2Fdashboard%2Fprofile')
+note = lambda body: re.search(rb'<p class="notice" role="status" data-ended-note( hidden)?[^>]*>', body)
+check('lost work: the sign-in page says so only when a form was cut off', st == st2 == 200 and note(b) and not note(b).group(1) and note(b2) and note(b2).group(1) is not None, f'{st} {st2}')
+st, h, _ = after_end(f'/dashboard/company?org={OID}&_action=company.update', {'organizationId': OID, 'name': 'Late'})
+check('lost work: the open company stays in the way back', st == 303 and h.get('Location') == f'/signin?next=%2Fdashboard%2Fcompany%3Forg%3D{OID}&ended=1', f"{st} {h.get('Location')}")
+st, h, _ = after_end(f'/companies/{OSLUG}/enquire?_action=enquiries.send', {'organizationId': OID, 'subject': 'Late one', 'message': 'Typed before the session ended, sent after it.'})
+check('lost work: an enquiry sent from the public page after the session ended goes the same way', st == 303 and h.get('Location') == f'/signin?next=%2Fcompanies%2F{OSLUG}%2Fenquire&ended=1', f"{st} {h.get('Location')}")
+st, h, _ = anon.req('GET', '/dashboard/profile?_action=profile.update')
+check('lost work: going back to a posted address signed out drops the action from it', st == 302 and h.get('Location') == '/signin?next=%2Fdashboard%2Fprofile', f"{st} {h.get('Location')}")
+offs = [User('off').form('/signin?_action=account.signIn', {'email': Bu.email, 'password': BUPW, 'next': n})[1].get('Location') for n in ('//evil.example', 'https://evil.example/dashboard', '/.//evil.example')]
+check('lost work: the way back stays on this site', offs == ['/dashboard'] * 3, str(offs))
+owner = lambda body: (re.search(rb'data-draft-owner(?:="([^"]*)")?', body).group(1) or b'').decode()
+uid = sql(f"select id from user where email='{Bu.email}'")[0]['id']
+check('lost work: kept text is tied to the signed-in member; the sign-in page has none', owner(Bu.req('GET', '/dashboard/profile')[2]) == uid and owner(b2) == '', '')
+
+# a reply typed while the other side closes the enquiry
+def box(body):
+    m = re.search(rb'<textarea[^>]*name="body"[^>]*>(.*?)</textarea>', body, re.S)
+    return __import__('html').unescape(m.group(1).decode()) if m else None
+def msgs(eid): return sql(f"select count(*) n from enquiry_messages where enquiry_id='{eid}'")[0]['n']
+TXT = f'A long reply {RUN} & more "words"'
+A.action('enquiries.setStatus', {'enquiryId': EQ, 'status': 'closed'})
+n0 = msgs(EQ)
+_, _, plain = Bu.req('GET', f'/dashboard/messages/{EQ}')
+st, _, b = Bu.form(f'/dashboard/messages/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: a reply to an enquiry closed meanwhile is refused with the reason and the text stays',
+      st == 400 and b'This enquiry was closed, so your reply was not sent.' in b and box(b) == TXT and b'>Send reply' in b and msgs(EQ) == n0, f'{st} {box(b)}')
+check('lost work: a closed enquiry with nothing typed keeps its reply box hidden', re.search(rb'<div class="eq-field" hidden', plain) is not None and b'This enquiry is closed.' in plain, '')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: the same on the company side, with Reopen', st == 400 and box(b) == TXT and b'>Reopen<' in b and msgs(EQ) == n0, f'{st} {box(b)}')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'open', 'body': TXT})
+check('lost work: reopening keeps the typed reply', st == 200 and box(b) == TXT and b'Reopened. Your reply is below, not sent yet.' in b, f'{st} {box(b)}')
+st, h, _ = Bu.form(f'/dashboard/messages/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: once reopened the reply goes through', st == 303 and msgs(EQ) == n0 + 1, f'{st} {msgs(EQ)}')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'closed', 'body': TXT})
+st2, h2, _ = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'open', 'body': ''})
+check('lost work: closing with a reply typed keeps it; with none it redirects as before', st == 200 and box(b) == TXT and st2 == 303 and (h2.get('Location') or '').endswith('?flash=reopened'), f"{st} {st2} {h2.get('Location')}")
+
+# comma lists: what cannot be kept is refused by name, never dropped
+def tags_of(kind): return sorted(r['value'] for r in sql(f"select t.value from tags t join profiles p on p.id=t.entity_id join user u on u.id=p.user_id where u.email='{Q.email}' and t.kind='{kind}'"))
+def errs(j, k): return ' '.join(((j or {}).get('fields') or {}).get(k) or [])
+before = tags_of('skill')
+LONG = 'Life cycle assessment for industrial building materials'
+st, _, b = Q.form('/dashboard/profile?_action=profile.update', {'name': 'Quinn Test', 'skills': f'R, {LONG}, GIS'})
+check('lost work: a skill over 40 characters is refused by name; the text stays and nothing changes',
+      st == 400 and 'Shorten “Life cycle assessment'.encode() in b and f'value="R, {LONG}, GIS"'.encode() in b and tags_of('skill') == before, f'{st} {tags_of("skill")}')
+many = lambda n, w: ', '.join(f'{w} {i}' for i in range(n))
+over = [Q.action('profile.update', {'name': 'Quinn Test', k: many(n + 1, w)}) for k, n, w in (('skills', 15, 'Skill'), ('services', 15, 'Service'), ('languages', 10, 'Tongue'))]
+over.append(A.action('listings.save', {'organizationId': OID, 'name': f'Many tags {RUN}', 'kind': 'product', 'status': 'draft', 'tags': many(21, 'Tag')}))
+said = [errs(j, k) for (_, j), k in zip(over, ('skills', 'services', 'languages', 'tags'))]
+check('lost work: one entry too many is refused, naming the limit (skills, services, languages, listing tags)', [s for s, _ in over] == [400] * 4
+      and said == ['You have 16 skills. Keep up to 15.', 'You have 16 services. Keep up to 15.', 'You have 11 languages. Keep up to 10.', 'You have 21 tags. Keep up to 20.'], str(said))
+st, _ = Q.action('profile.update', {'name': 'Quinn Test', 'skills': 'R, C, , r,GIS , gis, .', 'languages': many(10, 'Tongue')})
+check('lost work: one-letter skills are kept; repeats and empty items still go quietly', st == 200 and tags_of('skill') == ['C', 'GIS', 'R'] and len(tags_of('language')) == 10, f'{st} {tags_of("skill")}')
+FULL = ', '.join(f'{i:02d}' + 'a' * 38 for i in range(15))
+r9 = [Q.action('profile.update', {'name': 'Quinn Test', 'skills': FULL})[0] for _ in range(2)]
+check('lost work: a full list of the longest skills saves, and saves again', r9 == [200, 200] and len(tags_of('skill')) == 15, str(r9))
+
+# --- small leftovers (26 Dec): a removed member's save, standards and dates in public text, countries A to Z ---
+# (on its own accounts, so it does not depend on the state the sections above leave)
+# the sections above use up this address's 20 sign-in links an hour, so clear that local counter again, as at the start
+sql("delete from sign_in_failures where key = 'link-ip:127.0.0.1'")
+Z, ZM, ZO = User('leftover'), User('leftmate'), User('leftother')
+login(Z, 'company', f'Leftover Works {RUN}'), login(ZM, 'individual'), login(ZO, 'company', f'Other Works {RUN}')
+zorg = sql(f"select o.id, o.slug from organizations o join members m on m.organization_id=o.id join user u on u.id=m.user_id where u.email='{Z.email}'")[0]
+OFF = 'You are no longer on this company’s team, so your changes were not saved.'.encode()
+for who, label in ((ZM, 'with no other company'), (ZO, 'with a company of their own')):
+    zuid = sql(f"select id from user where email='{who.email}'")[0]['id']
+    sql(f"insert into members (organization_id, user_id, role) values ('{zorg['id']}', '{zuid}', 'member')")
+    on = who.req('GET', f"/dashboard/company?org={zorg['id']}")[2]
+    st0, _ = Z.action('company.removeMember', {'organizationId': zorg['id'], 'userId': zuid})
+    st, _, b = who.form(f"/dashboard/company?org={zorg['id']}&_action=company.update", {'organizationId': zorg['id'], 'name': f'Leftover Works {RUN}', 'description': 'Typed after removal.'})
+    kept = sql(f"select description d from organizations where id='{zorg['id']}'")[0]['d']
+    check(f'leftovers: a removed member {label} is told the save did not happen; the text goes nowhere',
+          f'Leftover Works {RUN}'.encode() in on and st0 == 200 and st == 403 and OFF in b and b'Typed after removal.' not in b and not kept, f'{st0} {st} {kept}')
+
+def zbio(text): return ZM.action('profile.update', {'name': 'Left Mate', 'bio': text})[0]
+fine = ['Certified to IEC 61215 61730 and tested in the field.', 'ISO 9001 14001 45001', 'IEC 61215-1:2021 61730-2:2023', 'IEC 31010 61508 61511', 'IEC 61215 61730 25-100 W panels', 'ISO 9001 9004 100-200 units per batch', 'EN ISO 14040 14044', 'Tested 2024-03-15 12 times.', 'Fairs in 2019 2020 2021.', '12.03.2024 - 15.03.2024', 'Open 26.12.26 - 31.12.26', 'Open 26.12.26\u00a0-\u00a031.12.26']
+got = [zbio(t) for t in fine]
+check('leftovers: standards numbers, dates and years are not taken for phone numbers', got == [200] * len(fine), str(got))
+phones = ['Call 98765 43210', '+91 98765 43210', 'ISO 9001 98765 43210', 'ISO 9001 61234 56789', 'ISO 14001 81234 56789', 'IEC 31010 81234 05678', 'IEC 61215 61234 98765', 'IEC 61215 61234 67890', 'IEC 61215 61730 07700 900123', 'ISO 9001 9876 543 210', 'IEC 61215 61730 98765 43210', 'ISO 9001 020 7946 0958', 'ISO 9001 415 555 0132', '2024-03-15 98765 43210', 'THE NUMBER IS 61215 61730', '(415) 555-0132 since 2019']
+got = [zbio(t) for t in phones]
+check('leftovers: phone numbers are still refused, next to a standard or a date too', got == [400] * len(phones), str(got))
+sql(f"update profiles set published=1, headline='Engineer', bio='IEC 61215 61730, then ISO 9001 98765 43210' where user_id=(select id from user where email='{ZM.email}')")
+zhandle = sql(f"select p.handle h from profiles p join user u on u.id=p.user_id where u.email='{ZM.email}'")[0]['h']
+st, _, b = User('anon-left').req('GET', f'/people/{zhandle}')
+check('leftovers: on the public page the standard shows and the phone after it is hidden', st == 200 and b'IEC 61215 61730' in b and b'98765 43210' not in b and b'[contact hidden]' in b, f'{st}')
+
+st, _ = Z.action('company.update', {'organizationId': zorg['id'], 'name': f'Leftover Works {RUN}', 'operates': ['AD', 'AF', 'AL', 'AO', 'DE', 'IN']})
+_, _, b = Z.req('GET', f"/companies/{zorg['slug']}")
+block = re.search(rb'data-operates.*?</div>\s*</div>', b, re.S)
+names = re.findall(r'<span class="qe-chip"[^>]*>([^<]+)</span>', block.group(0).decode()) if block else []
+check('leftovers: "Operates in" is alphabetical by name', st == 200 and names == ['Afghanistan', 'Albania', 'Andorra', 'Angola', 'Germany', 'India'], f'{st} {names}')
 
 fails = [r for r in results if r[1] == 'FAIL']
 print(f'\n{len(results) - len(fails)}/{len(results)} passed')

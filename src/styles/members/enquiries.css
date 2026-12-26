@@ -104,7 +104,7 @@
 .eq-btn:active { transform: scale(.98); box-shadow: none; }
 .eq-closed { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .eq-closed .notice { margin: 0; }
-.eq-closed form { display: contents; }
+.eq-closed:empty, .eq-reply [hidden] { display: none; }
 
 @keyframes eq-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes eq-ring { 0% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(3); } }

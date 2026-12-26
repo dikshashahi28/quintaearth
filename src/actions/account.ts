@@ -18,6 +18,42 @@ const failureKeys = (email: string, ip: string | null) => [
   { key: `email:${email}`, limit: 50 },
 ];
 
+const withoutSuffix = (value: string) => value.replace(/[^\p{L}]+$/gu, '');
+const commonPasswords = new Set([
+  'password', 'passwordpassword', 'p@ssw0rd', 'p@ssword', 'passw0rd', 'letmein', 'letmeinletmein', 'welcome', 'welcomehome',
+  'iloveyou', 'iloveyousomuch', 'qwertyuiop', 'qwertyuiopasdfghjkl', 'changeme', 'administrator',
+  'trustnoone', 'correcthorsebatterystaple', 'monkey', 'dragon', 'football', 'superman', 'sunshine',
+  'princess', 'baseball', 'whatever', 'secret', 'admin', 'quintaearth',
+].map(withoutSuffix));
+const simpleRuns = [
+  'abcdefghijklmnopqrstuvwxyz', '0123456789', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
+  'qwertyuiopasdfghjklzxcvbnm', 'qazwsxedcrfvtgbyhnujmikolp', '1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik9ol0p',
+  '1q2w3e4r5t6y7u8i9o0p',
+].flatMap((run) => [run + run, [...run].reverse().join('').repeat(2)]);
+
+function checkNewPassword(password: string, email: string, ...names: string[]) {
+  const normal = (value: string) => value.normalize('NFKC').toLowerCase().trim();
+  const letters = (value: string) => normal(value).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+  const compact = (value: string) => letters(value).replace(/[^\p{L}\p{N}]/gu, '');
+  const value = normal(password);
+  const core = letters(value);
+  const plain = compact(password);
+  const withoutSymbols = value.replace(/[^\p{L}\p{N}]+$/gu, '');
+  const repeated = [value, withoutSymbols].some((candidate) => {
+    const chars = [...candidate];
+    return [1, 2, 3, 4, 5, 6, 7, 8].some((n) => chars.length >= n * 2 && chars.every((c, i) => c === chars[i % n]));
+  });
+  const isRun = [core, withoutSymbols]
+    .some((candidate) => candidate.length >= 6 && simpleRuns.some((run) => run.includes(candidate)));
+  const local = email.split('@')[0]!;
+  const nameParts = names.flatMap((name) => name.split(/[^\p{L}]+/u).filter((part) => part.length >= 3));
+  const identity = [email, local, local.split('+')[0]!, ...names, ...nameParts];
+  const personal = identity.some((part) => value === normal(part) || (plain && plain === compact(part)));
+  if (repeated || /^\p{Nd}+$/u.test(value) || isRun || personal || commonPasswords.has(core) || commonPasswords.has(plain)) {
+    throw new ActionError({ code: 'BAD_REQUEST', message: 'Choose a harder-to-guess password, such as a few unrelated words.' });
+  }
+}
+
 /** a member's password row: one per member, with a fixed id so repeated or racing writes land on the same row */
 const credentialId = (userId: string) => `credential-${userId}`;
 async function savePassword(userId: string, password: string) {
@@ -223,6 +259,9 @@ export const account = {
         }
         await release(held);
       }
+      const member = await db.query.user.findFirst({ where: eq(schema.user.id, me.id), columns: { email: true, name: true } });
+      if (!member) throw new ActionError({ code: 'UNAUTHORIZED' });
+      checkNewPassword(password, member.email, member.name);
       await savePassword(me.id, password);
       await db.batch([
         db.delete(schema.session).where(and(eq(schema.session.userId, me.id), ne(schema.session.id, session.id))),
@@ -250,9 +289,11 @@ export const account = {
       if (!me) throw new ActionError({ code: 'UNAUTHORIZED' });
       const { db, schema } = await import('../db/client');
       // read from the database, not the session cookie, which caches the user for a few minutes
-      const fresh = await db.query.user.findFirst({ where: eq(schema.user.id, me.id), columns: { accountType: true, emailVerified: true } });
-      if (fresh?.accountType) return { type: fresh.accountType };
+      const fresh = await db.query.user.findFirst({ where: eq(schema.user.id, me.id), columns: { accountType: true, emailVerified: true, email: true, name: true } });
+      if (!fresh) throw new ActionError({ code: 'UNAUTHORIZED' });
+      if (fresh.accountType) return { type: fresh.accountType };
       if (!password && !(await signsInWithGoogle(me.id))) throw new ActionError({ code: 'BAD_REQUEST', message: 'Choose a password.' });
+      if (password) checkNewPassword(password, fresh.email, fresh.name, name);
 
       let joined = !!(await db.query.members.findFirst({ where: eq(schema.members.userId, me.id), columns: { role: true } }));
       // invited but never opened the invitation page: join those teams now, but only when the address is proved (an

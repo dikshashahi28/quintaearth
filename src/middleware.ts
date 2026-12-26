@@ -15,6 +15,16 @@ const isAdminArea = (path: string) => {
   return p === '/admin' || p.startsWith('/admin/');
 };
 
+// writing to a company or a person posts to their public page, but only members can
+const isEnquirePage = (path: string) => /^\/(companies|people)\/[^/]+\/enquire$/.test(cleanPath(path));
+/** the page to come back to after signing in, without the form action it was posted with */
+function returnTo(url: URL): string {
+  if (!url.searchParams.has('_action')) return url.pathname + url.search;
+  const q = new URLSearchParams(url.search);
+  q.delete('_action');
+  return url.pathname + (q.size ? `?${q}` : '');
+}
+
 export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.user = null;
   ctx.locals.session = null;
@@ -45,7 +55,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.session = found?.session ?? null;
 
   let res: Response;
-  if (isMemberArea(path) && !found) res = ctx.redirect(`/signin?next=${encodeURIComponent(path + ctx.url.search)}`);
+  // a form posted after the session ended: the sign-in page says so, and the text comes back (forms/draft.ts)
+  if (writes && !found && (isMemberArea(path) || isEnquirePage(path))) res = ctx.redirect(`/signin?next=${encodeURIComponent(returnTo(ctx.url))}&ended=1`, 303);
+  else if (isMemberArea(path) && !found) res = ctx.redirect(`/signin?next=${encodeURIComponent(returnTo(ctx.url))}`);
   else if (isMemberArea(path) && !found!.user.accountType && cleanPath(path) !== '/welcome') res = ctx.redirect('/welcome');
   // a bodyless 404 is answered with the site's 404 page
   else if (isAdminArea(path) && found?.user.role !== 'admin') res = new Response(null, { status: 404 });

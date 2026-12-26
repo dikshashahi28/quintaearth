@@ -18,6 +18,8 @@ export const auth = betterAuth({
   appName: 'QuintaEarth',
   baseURL: env.SITE_URL,
   basePath: '/api/auth',
+  // Password changes and email-link resets use the site's account actions and their password policy.
+  disabledPaths: ['/change-password', '/request-password-reset', '/reset-password'],
   secret: env.AUTH_SECRET,
   // D1 has no interactive transactions
   database: drizzleAdapter(db, { provider: 'sqlite', schema, transaction: false }),

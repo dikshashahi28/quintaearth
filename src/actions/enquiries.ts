@@ -110,7 +110,7 @@ export const enquiries = {
       const onTeam = !!e && (await receives(user.id, e));
       const isBuyer = !!e && e.fromUserId === user.id;
       if (!e || (!onTeam && !isBuyer)) throw new ActionError({ code: 'NOT_FOUND', message: 'Enquiry not found.' });
-      if (e.status === 'closed') throw new ActionError({ code: 'BAD_REQUEST', message: 'This enquiry is closed.' });
+      if (e.status === 'closed') throw new ActionError({ code: 'BAD_REQUEST', message: 'This enquiry was closed, so your reply was not sent.' });
       // every reply emails the other side: a generous daily allowance per member
       await spend([{ key: `reply:${user.id}`, limit: 40, windowMs: DAY }], 'Too many replies today. Try again tomorrow.');
 

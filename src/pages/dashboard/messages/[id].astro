@@ -8,7 +8,7 @@ import Thread from '../../../components/members/enquiries/Thread.astro';
 import { dashContext } from '../../../lib/dash-context';
 import { actionErrorMessage } from '../../../components/members/forms/errors';
 import { sent, thread } from '../../../db/queries/dashboard';
-import { authorNames, fieldError, lastSides, listDate, listingName, withQuery } from '../../../components/members/enquiries/data';
+import { authorNames, fieldError, lastSides, listDate, listingName, unsentReply, withQuery } from '../../../components/members/enquiries/data';
 
 export const prerender = false;
 
@@ -22,6 +22,7 @@ const err = replied?.error;
 const error = err
   ? isInputError(err) ? { body: fieldError(err.fields.body, 'Write a reply.'), form: err.fields.body ? undefined : 'Check the form and try again.' } : { form: actionErrorMessage(err) ?? undefined }
   : {};
+const draft = err ? await unsentReply(Astro.request) : '';
 
 const t = await thread(user.id, id);
 if (!t) return new Response(null, { status: 404 });
@@ -46,6 +47,6 @@ const back = withQuery('/dashboard/messages', { show: show === 'closed' ? 'close
     tabs={{ open: '/dashboard/messages', closed: withQuery('/dashboard/messages', { show: 'closed' }) }}
     items={items} currentId={id} label="Sent enquiries" mode="thread">
     <Thread enquiry={row.enquiry} messages={t.messages} side="buyer" viewerId={user.id} companyName={row.company}
-      listing={listing} names={names} base={`/dashboard/messages/${id}`} error={error} unread={t.unread} />
+      listing={listing} names={names} base={`/dashboard/messages/${id}`} error={error} draft={draft} unread={t.unread} />
   </Inbox>
 </Dashboard>
