@@ -93,10 +93,12 @@ def login(u, kind, company=''):
     # a successful POST answers 303 (Grok 14); it was 302 before 11 Oct
     return st == 303 and h['Location'].endswith('/dashboard')
 
-def png(w=2, h=2):
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+
+def png(w=2, h=2, extra=b''):
     raw = b''.join(b'\x00' + b'\x80\xa0\x60' * w for _ in range(h))
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+    return b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + extra + png_chunk(b'IDAT', zlib.compress(raw)) + png_chunk(b'IEND', b'')
 PDF = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'
 FAKE = b'<html><script>alert(1)</script></html>'
 
@@ -170,7 +172,7 @@ LID = j.get('id') if st == 200 else None
 check('listings.save create', st == 200 and LID, f'{st} {j}')
 codes = [r['iso'] for r in [{'iso': c} for c in re.findall(r"iso: '([A-Z]{2})'", open(REPO + '/src/data/countries.ts').read())]][:60]
 # uploads up to the stated limits get through (Astro's default action body limit is 1 MB)
-st, j = A.action('listings.setPhoto', {'listingId': LID}, {'photo': ('big.png', 'image/png', png() + b'\0' * (3 * 1024 * 1024))})
+st, j = A.action('listings.setPhoto', {'listingId': LID}, {'photo': ('big.png', 'image/png', png(extra=png_chunk(b'tEXt', b'Comment\0' + b'x' * (3 * 1024 * 1024))))})
 check('3 MB listing photo accepted', st == 200, f'{st}')
 st, j = A.action('listings.addEvidence', {'listingId': LID}, {'file': ('big.pdf', 'application/pdf', PDF + b'%' * (8 * 1024 * 1024))})
 check('8 MB evidence accepted', st == 200, f'{st}')
@@ -1160,6 +1162,101 @@ secs = len(re.findall(rb'<section class="pp-part pp-sec', b9))
 bio = 1 if b'class="pp-bio' in b9 else 0
 check('fix 9: person page: Works at, Industries, Services, Open to, Languages and Works on each have a bead on the rail',
       secs >= 5 and rails == secs + bio and b'data-works-at' in b9 and b'data-languages' in b9 and b'data-goals' in b9 and b'pp-side' not in b9, f'rails={rails} secs={secs} bio={bio}')
+
+
+# --- Member upload privacy and password strength ---
+
+P7 = User('privacy')
+strength_message = 'Choose a harder-to-guess password, such as a few unrelated words.'
+welcome_path = '/welcome?_action=account.chooseAccountType'
+password_path = '/dashboard/password?_action=account.setPassword'
+weak_passwords = {
+    'repeated character': 'aaaaaaaaaa', 'repeated pattern': 'teacupteacup!', 'digits': '1234567890',
+    'alphabet run': 'abcdefghij', 'keyboard run': 'qazwsxedcrfvtgbyhn',
+    'common password with suffix': 'PaSsWoRd12!!', 'member email': P7.email,
+    'email local part with suffix': P7.email.split('@')[0] + '123!', 'member name with suffix': 'Privacy-Test23!',
+    'member given name with suffix': 'Privacy123!',
+}
+
+def privacy_link(user, ip):
+    status = act_from(user, 'account.sendSignInLink', {'email': user.email, 'next': '/dashboard'}, ip)
+    assert status == 200, status
+    return follow_link(user, link_in(outbox(user.email)))
+
+st, h, _ = privacy_link(P7, '198.51.100.47')
+check('strength: new member reaches welcome', st == 303 and h.get('Location', '').startswith('/welcome'))
+setup = {'name': 'Privacy Test', 'type': 'individual'}
+for label, secret in weak_passwords.items():
+    st, err = P7.action('account.chooseAccountType', {**setup, 'password': secret})
+    check(f'strength: welcome refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+st, _, b = P7.form(welcome_path, {**setup, 'password': weak_passwords['digits']})
+check('strength: welcome shows the password error', st == 400 and strength_message.encode() in b)
+welcome_pw = 'meadow covers silver pebbles'
+check('strength: welcome accepts a passphrase', P7.form(welcome_path, {**setup, 'password': welcome_pw})[0] == 303)
+Q7 = User('privacysecond')
+privacy_link(Q7, '198.51.100.47')
+check('strength: welcome accepts a second passphrase',
+      Q7.form(welcome_path, {**setup, 'password': 'juniper found a kettle'})[0] == 303)
+S7 = User('privacychange')
+S7.email = P7.email
+check('strength: welcome password signs in', pw_signin(S7, welcome_pw)[0] == 303)
+sql(f"update session set created_at=0 where user_id=(select id from user where email='{P7.email}')")
+for label, secret in weak_passwords.items():
+    st, err = S7.action('account.setPassword', {'current': welcome_pw, 'password': secret})
+    check(f'strength: dashboard refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+st, _, b = S7.form(password_path, {'current': welcome_pw, 'password': weak_passwords['digits']})
+check('strength: dashboard shows the password error', st == 400 and strength_message.encode() in b)
+previous = welcome_pw
+for secret in ('wind gathers green paper', 'lamp-harbour-maple'):
+    check('strength: dashboard accepts a passphrase', S7.form(password_path, {'current': previous, 'password': secret})[0] == 303)
+    previous = secret
+R7 = User('privacyreset')
+R7.email = P7.email
+st, h, _ = privacy_link(R7, '198.51.100.47')
+check('strength: email-link reset reaches the password page', st == 303 and h.get('Location', '').startswith('/dashboard/password'))
+for label, secret in weak_passwords.items():
+    st, err = R7.action('account.setPassword', {'password': secret})
+    check(f'strength: email-link reset refuses {label}', st == 400 and isinstance(err, dict) and err.get('message') == strength_message)
+for secret in ('tidal arches under fog', 'a dish for sea glass'):
+    check('strength: reset accepts a passphrase', R7.form(password_path, {'password': secret})[0] == 303)
+for path in ('sign-up/email', 'change-password', 'request-password-reset', 'reset-password', 'set-password'):
+    st, _, _ = R7.req('POST', f'/api/auth/{path}', b'{}', {'Content-Type': 'application/json'})
+    check(f'strength: library endpoint {path} is closed even when signed in', st == 404, str(st))
+legacy = weak_passwords['repeated character']
+legacy_hash = subprocess.check_output(['node', '--experimental-strip-types', '--input-type=module', '-e',
+    "import {hashPassword} from './src/lib/password.ts'; console.log(await hashPassword(process.argv[1]));", legacy],
+    cwd=REPO, text=True).strip()
+sql(f"update account set password='{legacy_hash}' where provider_id='credential' and user_id=(select id from user where email='{P7.email}')")
+L7 = User('privacylegacy')
+L7.email = P7.email
+check('strength: a weak password saved before the policy still signs in', pw_signin(L7, legacy)[0] == 303)
+
+# The TIFF directory holds orientation and a second tag (ImageDescription) that must be removed.
+tiff = b'II' + struct.pack('<HIH', 42, 8, 2) + struct.pack('<HHII', 274, 3, 1, 6)
+tiff += struct.pack('<HHII', 270, 2, 12, 38) + b'\0' * 4 + b'private-tag\0'
+test_png = png(extra=png_chunk(b'eXIf', tiff) + png_chunk(b'tEXt', b'Comment\0private-text'))
+orientation_only = b'II' + struct.pack('<HIH', 42, 8, 1) + struct.pack('<HHII', 274, 3, 1, 6) + b'\0' * 4
+expected_png = png(extra=png_chunk(b'eXIf', orientation_only))
+check('image privacy: test profile published', L7.action('profile.update', {'name': 'Privacy Test', 'published': 'on'})[0] == 200)
+st, j = L7.action('profile.setPhoto', files={'photo': ('privacy.png', 'image/png', test_png)})
+photo_key = j.get('key', '') if st == 200 else ''
+status, _, public_png = anon.req('GET', f'/files/{photo_key}')
+check('image privacy: public PNG carries only orientation and original image data', st == 200 and status == 200 and public_png == expected_png)
+size = sql(f"select size from files where key='{photo_key}'")
+check('image privacy: recorded size matches the downloaded bytes', size == [{'size': len(expected_png)}])
+st, j = A.action('listings.addEvidence', {'listingId': L2}, {'file': ('private.png', 'image/png', test_png)})
+evidence_key = j.get('key', '') if st == 200 else ''
+check('image privacy: private evidence image is cleaned too',
+      st == 200 and A.req('GET', f'/files/{evidence_key}')[2] == expected_png and anon.req('GET', f'/files/{evidence_key}')[0] == 404)
+if evidence_key:
+    A.action('listings.removeEvidence', {'key': evidence_key})
+for kind, broken in (
+    ('truncated', test_png[:-1]), ('oversized chunk claim', test_png[:8] + b'\xff' * 4 + test_png[12:]),
+    ('trailing data', test_png + b'private-text'),
+):
+    st, j = L7.action('profile.setPhoto', files={'photo': ('broken.png', 'image/png', broken)})
+    check(f'image privacy: rejects {kind} PNG', st == 400 and isinstance(j, dict) and 'JPG, PNG or WebP' in j.get('message', ''))
+check('image privacy: malformed uploads leave the public photo intact', anon.req('GET', f'/files/{photo_key}')[2] == expected_png)
 
 fails = [r for r in results if r[1] == 'FAIL']
 print(f'\n{len(results) - len(fails)}/{len(results)} passed')
