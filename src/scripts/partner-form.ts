@@ -4,7 +4,7 @@
 // lights when every field it names passes these same rules, the send bead (`data-for="*"`) when all of them do.
 import { serviceNames } from '../data/services';
 import { formEndpoints } from '../data/site';
-import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, postToSheet } from '../lib/forms';
+import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, normalizePhone, postToSheet, setSubmitPending } from '../lib/forms';
 
 export interface PartnerFields {
   company: string;
@@ -43,16 +43,6 @@ function normalizeWebsite(raw: string): string {
   const s = collapse(raw);
   if (!s) return '';
   return /^https?:\/\//i.test(s) ? s : `https://${s}`;
-}
-
-/**
- * "+91 98765 43210" becomes "+919876543210": the digits, with the leading plus kept so a country code survives
- * (the sheet still receives one string in the phone column, as before). Spaces, brackets and dashes are typing
- * aids only.
- */
-function normalizePhone(raw: string): string {
-  const s = raw.trim();
-  return (s.startsWith('+') ? '+' : '') + s.replace(/\D/g, '');
 }
 
 function isHttpUrl(s: string): boolean {
@@ -100,9 +90,8 @@ export function validatePartner(v: PartnerFields, purposePrefix = '', proposal =
   else if (!isHttpUrl(v.website)) e.website = 'Enter a valid http(s) URL.';
 
   // 6 to 15 digits: the longest a number can be with its country code (E.164)
-  const digits = v.phone.replace(/\D/g, '');
   if (!v.phone) e.phone = 'Enter a phone number.';
-  else if (digits.length < 6 || digits.length > 15) e.phone = 'Enter a valid phone number.';
+  else if (!/^\+?\d{6,15}$/.test(v.phone)) e.phone = 'Enter a valid phone number.';
 
   text('place', 'Enter your place.', 'Enter a real place name.', 2, 80);
 
@@ -110,7 +99,7 @@ export function validatePartner(v: PartnerFields, purposePrefix = '', proposal =
   else if (!isEmail(v.email)) e.email = 'Enter a valid email.';
 
   if (!v.contact_name) e.contact_name = "Enter the contact person's name.";
-  else if (!isPersonName(v.contact_name)) e.contact_name = 'Use letters and spaces only.';
+  else if (!isPersonName(v.contact_name)) e.contact_name = 'Use at least two letters. Spaces, apostrophes, hyphens and periods are allowed.';
 
   text('designation', 'Enter your designation.', 'Enter a real designation.', 2, 80);
 
@@ -197,17 +186,6 @@ function setError(id: string, message: string): void {
   else field.removeAttribute('aria-invalid');
 }
 
-/** Phone boxes take digits and the marks people type between them (+ ( ) - and spaces), at most 20 characters. */
-function phoneChars(input: HTMLInputElement): void {
-  input.addEventListener('input', () => {
-    const kept = input.value.replace(/[^\d+()\- ]/g, '').slice(0, 20);
-    if (input.value !== kept) input.value = kept;
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && /[^\d+()\- ]/.test(e.key)) e.preventDefault();
-  });
-}
-
 export function initPartnerForm(): void {
   const form = document.getElementById('partner-form');
   const thanks = document.getElementById('partner-thanks');
@@ -230,7 +208,6 @@ export function initPartnerForm(): void {
     consent: el('consent').checked,
   });
 
-  phoneChars(el('phone'));
   const light = lightBeads(form, read, purposePrefix, proposal);
   form.addEventListener('input', light);
   form.addEventListener('change', light);
@@ -248,6 +225,7 @@ export function initPartnerForm(): void {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (submit?.disabled) return;
     const values = normalizePartner(read());
     // show the tidied values, as the old form did
     for (const k of ORDER) if (k !== 'consent' && k !== 'company_type') el(k).value = values[k];
@@ -262,7 +240,7 @@ export function initPartnerForm(): void {
     }
 
     setStatus('Sending…');
-    if (submit) submit.disabled = true;
+    setSubmitPending(submit, true);
     try {
       const res = await postToSheet(endpoint, partnerPayload(values));
       if (!res.ok) throw new Error('submit failed');
@@ -273,7 +251,7 @@ export function initPartnerForm(): void {
     } catch {
       setStatus('Something went wrong. Please try again.', true);
     } finally {
-      if (submit) submit.disabled = false;
+      setSubmitPending(submit, false);
     }
   });
 }

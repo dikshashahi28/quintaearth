@@ -2,7 +2,7 @@
 // js/quinta.js. The résumé is checked (PDF or Word, required) but, as before, never read or sent.
 import { countries, type Country } from '../data/countries';
 import { formEndpoints } from '../data/site';
-import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, postToSheet } from '../lib/forms';
+import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, normalizePhone, postToSheet, setSubmitPending } from '../lib/forms';
 
 export interface VolunteerFields {
   name: string;
@@ -45,8 +45,25 @@ const INDIA: Country = { iso: 'IN', name: 'India', dial: '91' };
 
 export const isResumeFile = (fileName: string) => /\.(pdf|doc|docx)$/i.test(fileName);
 
+// Prefer the longest known code: some countries in the picker share the +1 numbering plan.
+const dialCodes = [...new Set(countries.map((c) => c.dial))].sort((a, b) => b.length - a.length);
+
+export function normalizeVolunteerPhone(raw: string, dial: string): string {
+  const phone = normalizePhone(raw);
+  if (/^\+\d+$/.test(phone)) {
+    const prefix = dialCodes.find((code) => phone.startsWith(`+${code}`));
+    return prefix === dial && phone.length > dial.length + 1 ? phone.slice(dial.length + 1) : phone;
+  }
+  return dial === '91' && /^0[6-9]\d{9}$/.test(phone) ? phone.slice(1) : phone;
+}
+
 export function phoneError(digits: string, dial: string): string {
   if (!digits) return 'Enter a phone number.';
+  if (/^\+\d+$/.test(digits)) {
+    const prefix = dialCodes.find((code) => digits.startsWith(`+${code}`));
+    if (prefix && prefix !== dial) return `Choose the country code +${prefix}, or enter a local number.`;
+  }
+  if (!/^\d+$/.test(digits)) return 'Enter a valid phone number.';
   if (dial === '91') {
     if (digits.length !== 10) return 'Enter a 10-digit Indian mobile number.';
     if (!/^[6-9]/.test(digits)) return 'Enter a valid Indian mobile number.';
@@ -56,11 +73,11 @@ export function phoneError(digits: string, dial: string): string {
   return '';
 }
 
-export function normalizeVolunteer(raw: VolunteerFields): VolunteerFields {
+export function normalizeVolunteer(raw: VolunteerFields, dial: string): VolunteerFields {
   return {
     name: collapse(raw.name),
     gender: raw.gender,
-    phone: raw.phone.replace(/\D/g, ''),
+    phone: normalizeVolunteerPhone(raw.phone, dial),
     email: collapse(raw.email).toLowerCase(),
     designation: collapse(raw.designation),
     education: collapse(raw.education),
@@ -80,7 +97,7 @@ export function validateVolunteer(v: VolunteerFields, dial: string, resumeName: 
   };
 
   if (!v.name) e.name = 'Enter your name.';
-  else if (!isPersonName(v.name)) e.name = 'Use letters and spaces only.';
+  else if (!isPersonName(v.name)) e.name = 'Use at least two letters. Spaces, apostrophes, hyphens and periods are allowed.';
 
   if (!v.gender) e.gender = 'Choose a gender.';
 
@@ -253,15 +270,6 @@ export function initVolunteerForm(): void {
     if (next && !panel.contains(next) && next !== ccBtn) close();
   });
 
-  // ---- phone: digits only, at most 12 ----
-  phone.addEventListener('input', () => {
-    const digits = phone.value.replace(/\D/g, '').slice(0, 12);
-    if (phone.value !== digits) phone.value = digits;
-  });
-  phone.addEventListener('keydown', (e) => {
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && /\D/.test(e.key)) e.preventDefault();
-  });
-
   // ---- résumé: a wrong file type is cleared at once ----
   const resumeName = () => resume.files?.[0]?.name ?? '';
   resume.addEventListener('change', () => {
@@ -304,7 +312,7 @@ export function initVolunteerForm(): void {
   const keyOf = Object.fromEntries(ORDER.map((k) => [IDS[k], k])) as Record<string, Key>;
   const light = () => {
     if (!rails.length) return;
-    const errors = validateVolunteer(normalizeVolunteer(read()), country.dial, resumeName());
+    const errors = validateVolunteer(normalizeVolunteer(read(), country.dial), country.dial, resumeName());
     for (const rail of rails) {
       const ids = rail.dataset.for!.split(/\s+/).filter(Boolean);
       const ok = ids[0] === '*' ? Object.keys(errors).length === 0 : ids.every((id) => keyOf[id] !== undefined && !errors[keyOf[id]!]);
@@ -318,10 +326,11 @@ export function initVolunteerForm(): void {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (submit?.disabled) return;
     close();
     setStatus('');
-    const values = normalizeVolunteer(read());
-    for (const k of ['name', 'phone', 'email', 'designation', 'education', 'city', 'college', 'why'] as const) el(k).value = values[k];
+    const values = normalizeVolunteer(read(), country.dial);
+    for (const k of ['name', 'email', 'designation', 'education', 'city', 'college', 'why'] as const) el(k).value = values[k];
 
     const errors = validateVolunteer(values, country.dial, resumeName());
     for (const k of ORDER) setError(IDS[k], errors[k] ?? '');
@@ -332,7 +341,7 @@ export function initVolunteerForm(): void {
     }
 
     setStatus('Sending…');
-    if (submit) submit.disabled = true;
+    setSubmitPending(submit, true);
     try {
       const res = await postToSheet(formEndpoints.volunteer, volunteerPayload(values, country.dial));
       if (!res.ok) throw new Error('submit failed');
@@ -343,7 +352,7 @@ export function initVolunteerForm(): void {
     } catch {
       setStatus('Something went wrong. Please try again.', true);
     } finally {
-      if (submit) submit.disabled = false;
+      setSubmitPending(submit, false);
     }
   });
 }

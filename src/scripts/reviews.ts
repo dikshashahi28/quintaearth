@@ -2,7 +2,7 @@
 // runs the review form ported from the old js/reviews.js (Google Sign-In, same rules, same JSON body).
 // Reviewers' email addresses are stored with the review but never shown on the page.
 import { formEndpoints } from '../data/site';
-import { collapse, isMeaningfulText, isPersonName, postToSheet } from '../lib/forms';
+import { collapse, isMeaningfulText, isPersonName, postToSheet, setSubmitPending } from '../lib/forms';
 
 export interface ReviewRow {
   timestamp?: string;
@@ -163,7 +163,7 @@ export function normalizeReview(raw: ReviewFields): ReviewFields {
 export function validateReview(v: ReviewFields): ReviewErrors {
   const e: ReviewErrors = {};
   if (!v.name) e.name = 'Enter your name.';
-  else if (!isPersonName(v.name)) e.name = 'Use letters and spaces only.';
+  else if (!isPersonName(v.name)) e.name = 'Use at least two letters. Spaces, apostrophes, hyphens and periods are allowed.';
 
   if (!v.designation) e.designation = 'Enter your designation or role.';
   else if (!isMeaningfulText(v.designation, 2, 80)) e.designation = 'Enter a real designation or role.';
@@ -353,6 +353,7 @@ export function initReviewForm(clientId: string): void {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (submit?.disabled) return;
     setStatus('');
     if (!session || !isSessionEmail(session.email)) {
       showSignedOut();
@@ -379,7 +380,7 @@ export function initReviewForm(clientId: string): void {
     }
 
     setStatus('Sending…');
-    if (submit) submit.disabled = true;
+    setSubmitPending(submit, true);
     try {
       const res = await postToSheet(formEndpoints.reviews, reviewPayload(values, session.email, reviewSource(location.pathname)));
       if (!res.ok) throw new Error('submit failed');
@@ -393,7 +394,7 @@ export function initReviewForm(clientId: string): void {
     } catch {
       setStatus('Something went wrong. Your review could not be stored. Please try again.', true);
     } finally {
-      if (submit) submit.disabled = false;
+      setSubmitPending(submit, false);
     }
   });
 
