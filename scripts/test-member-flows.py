@@ -1419,6 +1419,8 @@ check('lost work: a full list of the longest skills saves, and saves again', r9 
 
 # --- small leftovers (26 Dec): a removed member's save, standards and dates in public text, countries A to Z ---
 # (on its own accounts, so it does not depend on the state the sections above leave)
+# the sections above use up this address's 20 sign-in links an hour, so clear that local counter again, as at the start
+sql("delete from sign_in_failures where key = 'link-ip:127.0.0.1'")
 Z, ZM, ZO = User('leftover'), User('leftmate'), User('leftother')
 login(Z, 'company', f'Leftover Works {RUN}'), login(ZM, 'individual'), login(ZO, 'company', f'Other Works {RUN}')
 zorg = sql(f"select o.id, o.slug from organizations o join members m on m.organization_id=o.id join user u on u.id=m.user_id where u.email='{Z.email}'")[0]
