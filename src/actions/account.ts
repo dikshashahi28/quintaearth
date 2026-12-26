@@ -23,7 +23,7 @@ const commonPasswords = new Set([
   'password', 'passwordpassword', 'p@ssw0rd', 'passw0rd', 'letmein', 'letmeinletmein', 'welcome', 'welcomehome',
   'iloveyou', 'iloveyousomuch', 'qwertyuiop', 'qwertyuiopasdfghjkl', 'changeme', 'administrator',
   'trustnoone', 'correcthorsebatterystaple', 'monkey', 'dragon', 'football', 'superman', 'sunshine',
-  'princess', 'baseball', 'whatever', 'secret', 'admin',
+  'princess', 'baseball', 'whatever', 'secret', 'admin', 'quintaearth',
 ].map(withoutSuffix));
 const simpleRuns = [
   'abcdefghijklmnopqrstuvwxyz', '0123456789', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
@@ -49,7 +49,7 @@ function checkNewPassword(password: string, email: string, ...names: string[]) {
   const nameParts = names.flatMap((name) => name.split(/[^\p{L}]+/u).filter((part) => part.length >= 3));
   const identity = [email, local, local.split('+')[0]!, ...names, ...nameParts];
   const personal = identity.some((part) => value === normal(part) || (plain && plain === compact(part)));
-  if (repeated || /^\p{Nd}+$/u.test(value) || isRun || personal || commonPasswords.has(withoutSuffix(value))) {
+  if (repeated || /^\p{Nd}+$/u.test(value) || isRun || personal || commonPasswords.has(core) || commonPasswords.has(plain)) {
     throw new ActionError({ code: 'BAD_REQUEST', message: 'Choose a harder-to-guess password, such as a few unrelated words.' });
   }
 }

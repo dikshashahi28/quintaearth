@@ -28,6 +28,7 @@ const env = args.includes('--env') ? args[args.indexOf('--env') + 1] : '';
 const wipeOnly = args.includes('--wipe'), dry = args.includes('--dry-run'), verifyOnly = args.includes('--verify');
 const newPasswords = args.includes('--new-passwords');
 if (remote === local) fail('say --local or --remote --env dev');
+if (newPasswords && dry) fail('--new-passwords has no dry run: leave out --dry-run to change them');
 if (remote && env !== 'dev') fail('the demo data goes on the dev site only: --remote --env dev');
 const database = remote ? 'quintaearth-dev' : 'quintaearth';
 const bucket = remote ? 'quintaearth-files-dev' : 'quintaearth-files';

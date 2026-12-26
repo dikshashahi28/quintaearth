@@ -1254,6 +1254,7 @@ weak_passwords = {
     'common password with suffix': 'PaSsWoRd12!!', 'member email': P7.email,
     'email local part with suffix': P7.email.split('@')[0] + '123!', 'member name with suffix': 'Privacy-Test23!',
     'member given name with suffix': 'Privacy123!',
+    'common password with prefix': '123password', 'common password twice': 'password password', 'site name with suffix': 'QuintaEarth1!',
 }
 
 def privacy_link(user, ip):
