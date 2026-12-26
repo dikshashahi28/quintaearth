@@ -20,7 +20,7 @@ const failureKeys = (email: string, ip: string | null) => [
 
 const withoutSuffix = (value: string) => value.replace(/[^\p{L}]+$/gu, '');
 const commonPasswords = new Set([
-  'password', 'passwordpassword', 'p@ssw0rd', 'passw0rd', 'letmein', 'letmeinletmein', 'welcome', 'welcomehome',
+  'password', 'passwordpassword', 'p@ssw0rd', 'p@ssword', 'passw0rd', 'letmein', 'letmeinletmein', 'welcome', 'welcomehome',
   'iloveyou', 'iloveyousomuch', 'qwertyuiop', 'qwertyuiopasdfghjkl', 'changeme', 'administrator',
   'trustnoone', 'correcthorsebatterystaple', 'monkey', 'dragon', 'football', 'superman', 'sunshine',
   'princess', 'baseball', 'whatever', 'secret', 'admin', 'quintaearth',

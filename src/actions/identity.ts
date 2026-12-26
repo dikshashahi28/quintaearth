@@ -162,10 +162,16 @@ export const identity = {
       const txt = await txtRecords(domain);
       const method = txt.some((t) => t.trim() === proof) ? 'dns' as const : (await hasMetaTag(org.website, check.siteToken)) ? 'meta' as const : null;
       const now = new Date();
+      // the look-up takes seconds: a pass counts only if the request still waits and the website is still the one checked
+      const current = and(eq(checks.id, check.id), eq(checks.status, 'pending'),
+        exists(db.select({ id: orgs.id }).from(orgs).where(and(eq(orgs.id, organizationId), eq(orgs.website, org.website)))));
       const logged = auditRow({ organizationId, subjectType: 'identity_check', subjectId: check.id, actorUserId: user.id, action: 'website', result: method ? 'pass' : 'fail',
-        detail: method ? `${method === 'dns' ? 'TXT record' : 'Meta tag'} found on ${domain}` : `No TXT record or meta tag with the code on ${domain}` });
+        detail: method ? `${method === 'dns' ? 'TXT record' : 'Meta tag'} found on ${domain}` : `No TXT record or meta tag with the code on ${domain}` },
+      method ? exists(db.select({ id: checks.id }).from(checks).where(current)) : undefined);
       if (method) {
-        await db.batch([db.update(schema.identityChecks).set({ siteVerifiedAt: now, siteMethod: method, siteDomain: domain, updatedAt: now }).where(eq(schema.identityChecks.id, check.id)), logged]);
+        const [, saved] = await db.batch([logged, db.update(checks).set({ siteVerifiedAt: now, siteMethod: method, siteDomain: domain, updatedAt: now })
+          .where(current).returning({ id: checks.id })]);
+        if (!saved.length) throw new ActionError({ code: 'CONFLICT', message: 'The website or the request changed during the check. Check again.' });
       } else {
         await logged;
       }

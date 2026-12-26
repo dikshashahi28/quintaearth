@@ -1,7 +1,7 @@
 // Uploads post their own forms, so a reload would drop unsaved edits in the page's main form.
 // With JS, a dirty main form is saved first (same action, as a background post); only then is the upload sent.
 // If that save fails, the main form is submitted normally so its errors show. Without JS nothing changes.
-import { forgetDraft } from './draft';
+import { forgetDraft, noteDraft } from './draft';
 
 /** The text fields of a form's data, in order. Files are left out: they are never part of the main form. */
 export function snapshot(data: FormData): string {
@@ -26,6 +26,8 @@ export function saveFirst(main: HTMLFormElement, others: Iterable<HTMLFormElemen
       // the browser's own messages for a field the main form would reject
       if (!main.checkValidity()) { main.reportValidity(); return; }
       busy = true;
+      // form.submit() below sends no submit event, and an ended session answers the main form instead
+      noteDraft(form);
       const buttons = form.querySelectorAll<HTMLButtonElement>('button');
       buttons.forEach((b) => { b.disabled = true; });
       let ok = false;

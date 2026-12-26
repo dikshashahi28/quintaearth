@@ -19,10 +19,14 @@ function write(s: Store | null): void {
 }
 
 const actionUrl = (form: HTMLFormElement) => new URL(form.getAttribute('action') ?? '', location.href);
-/** the page and action a form posts to (with ?org=, so one company's text never lands on another's page) */
+/** the page and action a form posts to, and the company it is about, so one company's text never lands on another's page */
 function keyOf(form: HTMLFormElement): string {
   const u = actionUrl(form);
-  return u.searchParams.has('_action') ? `${u.pathname.replace(/\/+$/, '')}${u.search}` : '';
+  if (!u.searchParams.has('_action')) return '';
+  const org = form.elements.namedItem('organizationId');
+  // the form names its company; ?org= is only there while the member has more than one
+  if (org instanceof HTMLInputElement) { u.searchParams.delete('org'); u.hash = org.value; }
+  return `${u.pathname.replace(/\/+$/, '')}${u.search}${u.hash}`;
 }
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -40,6 +44,18 @@ function controls(form: HTMLFormElement): { id: string; el: Control; box: boolea
     seen.set(name, n + 1);
     return [{ id: `${name}#${n}`, el, box }];
   });
+}
+
+/** notes what is typed in a form that is about to be sent */
+export function noteDraft(form: HTMLFormElement): void {
+  const owner = document.querySelector<HTMLElement>('[data-draft-owner]')?.dataset.draftOwner;
+  const key = keyOf(form);
+  if (!owner || !key) return;
+  const fields = Object.fromEntries(controls(form).map(({ id, el, box }) => [id, box ? (el as HTMLInputElement).checked : el.value]));
+  const file = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].some((i) => !!i.files?.length);
+  if (!file && !Object.keys(fields).length) return;
+  const now = read();
+  write({ owner, forms: { ...(now?.owner === owner ? now.forms : {}), [key]: { fields, file, kept: false } } });
 }
 
 /** the form was saved in the background (save-first.ts, ListingForm): its text is no longer a draft */
@@ -129,12 +145,6 @@ export function keepDrafts(owner: string): void {
     const form = e.target as HTMLFormElement;
     if (e.defaultPrevented) return;
     if (actionUrl(form).pathname === '/signout') { write(null); return; }
-    const key = keyOf(form);
-    if (!owner || !key) return;
-    const fields = Object.fromEntries(controls(form).map(({ id, el, box }) => [id, box ? (el as HTMLInputElement).checked : el.value]));
-    const file = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].some((i) => !!i.files?.length);
-    if (!file && !Object.keys(fields).length) return;
-    const now = read();
-    write({ owner, forms: { ...(now?.owner === owner ? now.forms : {}), [key]: { fields, file, kept: false } } });
+    noteDraft(form);
   });
 }
