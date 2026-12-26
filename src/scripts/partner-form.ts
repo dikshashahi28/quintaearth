@@ -111,7 +111,7 @@ export function partnerPayload(v: PartnerFields): PartnerFields {
     company: v.company,
     company_type: v.company_type,
     website: v.website,
-    phone: v.phone,
+    phone: v.phone.replace('+', ''), // the sheet has always received digits only
     place: v.place,
     email: v.email,
     contact_name: v.contact_name,

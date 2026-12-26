@@ -48,13 +48,16 @@ export const isResumeFile = (fileName: string) => /\.(pdf|doc|docx)$/i.test(file
 // Prefer the longest known code: some countries in the picker share the +1 numbering plan.
 const dialCodes = [...new Set(countries.map((c) => c.dial))].sort((a, b) => b.length - a.length);
 
+/** India: "098765 43210" and "+91 (0)98765 43210" are the ten digits after the 0 */
+const withoutTrunkZero = (n: string, dial: string) => (dial === '91' && /^0[6-9]\d{9}$/.test(n) ? n.slice(1) : n);
+
 export function normalizeVolunteerPhone(raw: string, dial: string): string {
   const phone = normalizePhone(raw);
   if (/^\+\d+$/.test(phone)) {
     const prefix = dialCodes.find((code) => phone.startsWith(`+${code}`));
-    return prefix === dial && phone.length > dial.length + 1 ? phone.slice(dial.length + 1) : phone;
+    return prefix === dial && phone.length > dial.length + 1 ? withoutTrunkZero(phone.slice(dial.length + 1), dial) : phone;
   }
-  return dial === '91' && /^0[6-9]\d{9}$/.test(phone) ? phone.slice(1) : phone;
+  return withoutTrunkZero(phone, dial);
 }
 
 export function phoneError(digits: string, dial: string): string {
