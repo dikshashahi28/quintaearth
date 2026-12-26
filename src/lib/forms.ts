@@ -4,8 +4,10 @@
 export const collapse = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hasLetter = (s: string): boolean => /\p{L}/u.test(s);
 // words with inner apostrophes or hyphens, a dot after any of them ("Dr. Sharma"), initials with or without a space ("R.K. Sharma")
-export function isPersonName(s: string): boolean {
-  return s.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
+export function isPersonName(name: string): boolean {
+  // some scripts write invisible joiners inside a name
+  const s = name.replace(/[\u200c\u200d]/g, '');
+  return name.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
     /^(?:(?:\p{L}\p{M}*){1,2}\.(?=\p{L})|(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*\.? )*(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*\.?$/u.test(s);
 }
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
@@ -15,7 +17,7 @@ export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._
 export function normalizePhone(raw: string): string {
   const plain = raw.replace(/\p{Cf}/gu, '').trim();
   // "+44 (0)20 ...": the (0) is dialled only inside these countries. Elsewhere (Italy, Ivory Coast) it can belong to the number, so it stays
-  const phone = plain.replace(/^((?:\+|00)(?:27|31|32|33|353|41|43|44|46|49|61|64|91)[\s.\p{Pd}]*)\(0\)/u, '$1')
+  const phone = plain.replace(/^((?:\+|00)(?:27|31|32|33|353|41|43|44|46|49|61|64|91)[\s.\/\p{Pd}]*)\(0\)/u, '$1')
     .replace(/[\s().\/\p{Pd}]/gu, '').replace(/^00/, '+');
   return /^\+?\d+$/.test(phone) ? phone : raw.trim();
 }
