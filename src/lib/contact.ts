@@ -13,10 +13,12 @@ const D = '(?:0?[1-9]|[12]\\d|3[01])', M = '(?:0?[1-9]|1[0-2])';
 const SHORT_DATES = new RegExp(`(?<![\\d.-])${D}([.-])${M}\\1\\d\\d[ \\u00a0]?-[ \\u00a0]?${D}\\1${M}\\1\\d\\d(?![.-]?\\d)`, 'g');
 const STANDARDS_BODY = /(?<!\p{L})(?:ISO|IEC|iso|iec|EN|DIN|BS|UL|IEEE|ANSI)[\d :()\u00a0-]*$/u;
 // four digits, or five as those bodies number them, with a part ("-2") or year ("-2015"). Five from 60000 are
-// the IEC's: without its name they count only first, since in "ISO 9001 61234 56789" they are a phone number
+// the IEC's: without its name they count only first, since in "ISO 9001 61234 56789" they are a phone number,
+// and never when the next five cannot be a standard: "81234 05678" is one mobile number
 const PART = '(?:-(?:(?:19|20)\\d\\d|\\d{1,2})){0,2}(?!-?\\d)[ \\u00a0]*';
-const STANDARDS = new RegExp(`^(?:(?:6\\d{4}|8[0-2]\\d{3})${PART})*(?:(?:[1-9]\\d{3}|[1-5]\\d{4})${PART})*`);
-const IEC_STANDARDS = new RegExp(`^(?:(?:[1-9]\\d{3}|[1-6]\\d{4}|8[0-2]\\d{3})${PART})+`);
+const HIGH = '(?:6[0-3]\\d{3}|8[0-2]\\d{3})(?![ \\u00a0]+(?:[079]\\d{4}|8[3-9]\\d{3})(?!\\d))';
+const STANDARDS = new RegExp(`^(?:${HIGH}${PART})*(?:(?:[1-9]\\d{3}|[1-5]\\d{4})${PART})*`);
+const IEC_STANDARDS = new RegExp(`^(?:(?:[1-9]\\d{3}|[1-5]\\d{4}|${HIGH})${PART})+`);
 const isPhone = (run: string, before: string) => {
   if (run.startsWith('+')) { const n = run.replace(/\D/g, '').length; return n >= 8 && n <= 15; }
   if (YEARS.test(run)) return false;
