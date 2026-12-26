@@ -19,8 +19,8 @@ const LOW = '[1-9]\\d{3}|[1-5]\\d{4}', HIGH = '6[0-3]\\d{3}|8[0-2]\\d{3}';
 const STANDARDS = new RegExp(`^(?:(?:${HIGH})${PART})*(?:(?:${LOW})${PART})*`);
 const IEC_STANDARDS = new RegExp(`^(?:(?:${LOW}|${HIGH})${PART})*`);
 // a list can end in the first part of a mobile number: "81234" before "05678", or "9876" before "543 210"
-const halfPhone = (list: string, rest: string) => (/(?<!\d)[68]\d{4}[ \u00a0]+$/.test(list) && /^\d{2}[ .\-\u00a0]?\d{3}(?!\d)/.test(rest))
-  || (/\d[ \u00a0]+[6-9]\d{3}[ \u00a0]+$/.test(list) && /^\d{3}[ .\-\u00a0]?\d{3}(?!\d)/.test(rest));
+const halfPhone = (list: string, rest: string) => (/(?<!\d)[68]\d{4}[ \u00a0]+$/.test(list) && /^\d{2}[ \u00a0]?\d{3}(?!\d)/.test(rest))
+  || (/\d[ \u00a0]+[6-9]\d{3}[ \u00a0]+$/.test(list) && /^\d{3}[ \u00a0]?\d{3}(?!\d)/.test(rest));
 const isPhone = (run: string, before: string) => {
   if (run.startsWith('+')) { const n = run.replace(/\D/g, '').length; return n >= 8 && n <= 15; }
   if (YEARS.test(run)) return false;
