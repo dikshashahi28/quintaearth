@@ -104,8 +104,9 @@ const post = (id: string, action: { queryString: string }) => `?check=${encodeUR
                 <li><span class="ft"><Icon name="tag" /></span><div><b>{open.check.registrationNumber}</b><small>Registration number, {country(open.check.registrationCountry)}</small></div><span></span></li>
                 <li><span class="ft"><Icon name="alternate_email" /></span><div><b>{open.check.workEmail}</b><small>Work email{isFreeMail(open.check.workEmail) ? ' · free email domain: a short call is needed' : ''}</small></div><StatusPill status={matches ? 'plain' : 'wait'} label={matches ? 'Matches website' : 'Does not match website'} /></li>
               </ul>
-              {/* Enter in the form presses its first submit button: this one does nothing, so Enter never ticks an item */}
-              <button type="submit" form="identity-review" disabled hidden></button>
+              {/* Enter in the form presses its first submit button: this one does nothing, so Enter never ticks an item.
+                  Without JavaScript it sends no decision, which the action refuses. */}
+              <button type="submit" form="identity-review" hidden data-enter-guard></button>
               {list && (
                 <div data-admin-checklist>
                   <h3>Checklist</h3>
@@ -153,6 +154,10 @@ const post = (id: string, action: { queryString: string }) => `?check=${encodeUR
       </>)}
   </div>
 </Dashboard>
+
+<script>
+  document.querySelector('[data-enter-guard]')?.addEventListener('click', (e) => e.preventDefault());
+</script>
 
 <style>
   /* granting is a two-step: the first button opens the question, Confirm sends it (works without JS) */
