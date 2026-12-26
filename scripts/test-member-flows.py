@@ -1413,6 +1413,40 @@ FULL = ', '.join(f'{i:02d}' + 'a' * 38 for i in range(15))
 r9 = [Q.action('profile.update', {'name': 'Quinn Test', 'skills': FULL})[0] for _ in range(2)]
 check('lost work: a full list of the longest skills saves, and saves again', r9 == [200, 200] and len(tags_of('skill')) == 15, str(r9))
 
+# --- small leftovers (26 Dec): a removed member's save, standards and dates in public text, countries A to Z ---
+# (on its own accounts, so it does not depend on the state the sections above leave)
+Z, ZM, ZO = User('leftover'), User('leftmate'), User('leftother')
+login(Z, 'company', f'Leftover Works {RUN}'), login(ZM, 'individual'), login(ZO, 'company', f'Other Works {RUN}')
+zorg = sql(f"select o.id, o.slug from organizations o join members m on m.organization_id=o.id join user u on u.id=m.user_id where u.email='{Z.email}'")[0]
+OFF = 'You are no longer on this company’s team, so your changes were not saved.'.encode()
+for who, label in ((ZM, 'with no other company'), (ZO, 'with a company of their own')):
+    zuid = sql(f"select id from user where email='{who.email}'")[0]['id']
+    sql(f"insert into members (organization_id, user_id, role) values ('{zorg['id']}', '{zuid}', 'member')")
+    on = who.req('GET', f"/dashboard/company?org={zorg['id']}")[2]
+    st0, _ = Z.action('company.removeMember', {'organizationId': zorg['id'], 'userId': zuid})
+    st, _, b = who.form(f"/dashboard/company?org={zorg['id']}&_action=company.update", {'organizationId': zorg['id'], 'name': f'Leftover Works {RUN}', 'description': 'Typed after removal.'})
+    kept = sql(f"select description d from organizations where id='{zorg['id']}'")[0]['d']
+    check(f'leftovers: a removed member {label} is told the save did not happen; the text goes nowhere',
+          f'Leftover Works {RUN}'.encode() in on and st0 == 200 and st == 403 and OFF in b and b'Typed after removal.' not in b and not kept, f'{st0} {st} {kept}')
+
+def zbio(text): return ZM.action('profile.update', {'name': 'Left Mate', 'bio': text})[0]
+fine = ['Certified to IEC 61215 61730 and tested in the field.', 'ISO 9001 14001 45001', 'IEC 61215-1:2021 61730-2:2023', 'EN ISO 14040 14044', 'Tested 2024-03-15 12 times.', 'Fairs in 2019 2020 2021.', '12.03.2024 - 15.03.2024']
+got = [zbio(t) for t in fine]
+check('leftovers: standards numbers, dates and years are not taken for phone numbers', got == [200] * len(fine), str(got))
+phones = ['Call 98765 43210', '+91 98765 43210', 'ISO 9001 98765 43210', 'IEC 61215 61730 98765 43210', 'ISO 9001 020 7946 0958', 'ISO 9001 415 555 0132', '2024-03-15 98765 43210', 'THE NUMBER IS 61215 61730', '(415) 555-0132 since 2019']
+got = [zbio(t) for t in phones]
+check('leftovers: phone numbers are still refused, next to a standard or a date too', got == [400] * len(phones), str(got))
+sql(f"update profiles set published=1, headline='Engineer', bio='IEC 61215 61730, then ISO 9001 98765 43210' where user_id=(select id from user where email='{ZM.email}')")
+zhandle = sql(f"select p.handle h from profiles p join user u on u.id=p.user_id where u.email='{ZM.email}'")[0]['h']
+st, _, b = User('anon-left').req('GET', f'/people/{zhandle}')
+check('leftovers: on the public page the standard shows and the phone after it is hidden', st == 200 and b'IEC 61215 61730' in b and b'98765 43210' not in b and b'[contact hidden]' in b, f'{st}')
+
+st, _ = Z.action('company.update', {'organizationId': zorg['id'], 'name': f'Leftover Works {RUN}', 'operates': ['AD', 'AF', 'AL', 'AO', 'DE', 'IN']})
+_, _, b = Z.req('GET', f"/companies/{zorg['slug']}")
+block = re.search(rb'data-operates.*?</div>\s*</div>', b, re.S)
+names = re.findall(r'<span class="qe-chip"[^>]*>([^<]+)</span>', block.group(0).decode()) if block else []
+check('leftovers: "Operates in" is alphabetical by name', st == 200 and names == ['Afghanistan', 'Albania', 'Andorra', 'Angola', 'Germany', 'India'], f'{st} {names}')
+
 fails = [r for r in results if r[1] == 'FAIL']
 print(f'\n{len(results) - len(fails)}/{len(results)} passed')
 sys.exit(1 if fails else 0)

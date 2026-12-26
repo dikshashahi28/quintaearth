@@ -284,6 +284,15 @@
   .stones ul{grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 16px}
   .stones li:nth-child(odd){padding-top:0}
 }
+/* eight columns are narrower than "Transportation" below about 1000px: a sideways strip, the arrows under it */
+@media (max-width:1000px){
+  .pebbles{flex-wrap:wrap;gap:10px}
+  .pebbles ul{display:flex;order:0;flex:1 0 100%;flex-wrap:nowrap;justify-content:space-between;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 2px 6px;margin:0 -2px}
+  .pebbles ul::-webkit-scrollbar{display:none}
+  .pebbles li{flex:0 0 auto;scroll-snap-align:center}
+  .pebble{min-width:100px;max-width:100px}
+  .pebbles .arrow{order:1;margin-top:0}
+}
 @media (max-width:900px){
   .trib{gap:32px 12px}
   .part h3{font-size:20px}
@@ -323,12 +332,6 @@
   .part h3{font-size:24px}
   .part p{margin-top:8px}
   .figs{gap:28px}
-  .pebbles{flex-wrap:wrap;gap:10px}
-  .pebbles ul{display:flex;order:0;flex:1 0 100%;flex-wrap:nowrap;justify-content:flex-start;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 2px 6px;margin:0 -2px}
-  .pebbles ul::-webkit-scrollbar{display:none}
-  .pebbles li{flex:0 0 auto;scroll-snap-align:center}
-  .pebble{min-width:92px;max-width:92px}
-  .pebbles .arrow{order:1;margin-top:0}
   .slide{margin-top:28px}
   .figs b{font-size:34px}
   .filed{grid-template-columns:1fr}
