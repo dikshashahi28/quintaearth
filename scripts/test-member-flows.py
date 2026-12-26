@@ -1440,7 +1440,7 @@ def zbio(text): return ZM.action('profile.update', {'name': 'Left Mate', 'bio': 
 fine = ['Certified to IEC 61215 61730 and tested in the field.', 'ISO 9001 14001 45001', 'IEC 61215-1:2021 61730-2:2023', 'IEC 31010 61508 61511', 'EN ISO 14040 14044', 'Tested 2024-03-15 12 times.', 'Fairs in 2019 2020 2021.', '12.03.2024 - 15.03.2024', 'Open 26.12.26 - 31.12.26', 'Open 26.12.26\u00a0-\u00a031.12.26']
 got = [zbio(t) for t in fine]
 check('leftovers: standards numbers, dates and years are not taken for phone numbers', got == [200] * len(fine), str(got))
-phones = ['Call 98765 43210', '+91 98765 43210', 'ISO 9001 98765 43210', 'ISO 9001 61234 56789', 'ISO 14001 81234 56789', 'IEC 31010 81234 05678', 'IEC 61215 61234 98765', 'IEC 61215 61730 98765 43210', 'ISO 9001 020 7946 0958', 'ISO 9001 415 555 0132', '2024-03-15 98765 43210', 'THE NUMBER IS 61215 61730', '(415) 555-0132 since 2019']
+phones = ['Call 98765 43210', '+91 98765 43210', 'ISO 9001 98765 43210', 'ISO 9001 61234 56789', 'ISO 14001 81234 56789', 'IEC 31010 81234 05678', 'IEC 61215 61234 98765', 'IEC 61215 61234 67890', 'IEC 61215 61730 07700 900123', 'ISO 9001 9876 543 210', 'IEC 61215 61730 98765 43210', 'ISO 9001 020 7946 0958', 'ISO 9001 415 555 0132', '2024-03-15 98765 43210', 'THE NUMBER IS 61215 61730', '(415) 555-0132 since 2019']
 got = [zbio(t) for t in phones]
 check('leftovers: phone numbers are still refused, next to a standard or a date too', got == [400] * len(phones), str(got))
 sql(f"update profiles set published=1, headline='Engineer', bio='IEC 61215 61730, then ISO 9001 98765 43210' where user_id=(select id from user where email='{ZM.email}')")
