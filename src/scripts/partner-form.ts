@@ -1,7 +1,7 @@
 // Partner form on the contact page. Fields, rules, messages and the JSON body are ported unchanged
 // from the old js/partner.js, which posted to the Apps Script behind the partner (or collaborators) sheet.
 import { formEndpoints } from '../data/site';
-import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, postToSheet } from '../lib/forms';
+import { collapse, hasLetter, isEmail, isMeaningfulText, isPersonName, normalizePhone, postToSheet } from '../lib/forms';
 
 export interface PartnerFields {
   company: string;
@@ -57,7 +57,7 @@ export function normalizePartner(raw: PartnerFields): PartnerFields {
     company: collapse(raw.company),
     company_type: raw.company_type,
     website: normalizeWebsite(raw.website),
-    phone: raw.phone.replace(/\D/g, ''),
+    phone: normalizePhone(raw.phone),
     place: collapse(raw.place),
     email: collapse(raw.email).toLowerCase(),
     contact_name: collapse(raw.contact_name),
@@ -82,7 +82,7 @@ export function validatePartner(v: PartnerFields): PartnerErrors {
   else if (!isHttpUrl(v.website)) e.website = 'Enter a valid http(s) URL.';
 
   if (!v.phone) e.phone = 'Enter a phone number.';
-  else if (v.phone.length < 6 || v.phone.length > 12) e.phone = 'Enter a valid phone number.';
+  else if (!/^\+?\d{6,15}$/.test(v.phone)) e.phone = 'Enter a valid phone number.';
 
   text('place', 'Enter your place.', 'Enter a real place name.', 2, 80);
 
@@ -90,7 +90,7 @@ export function validatePartner(v: PartnerFields): PartnerErrors {
   else if (!isEmail(v.email)) e.email = 'Enter a valid email.';
 
   if (!v.contact_name) e.contact_name = "Enter the contact person's name.";
-  else if (!isPersonName(v.contact_name)) e.contact_name = 'Use letters and spaces only.';
+  else if (!isPersonName(v.contact_name)) e.contact_name = 'Use at least two letters. Spaces, apostrophes, hyphens and periods are allowed.';
 
   text('designation', 'Enter your designation.', 'Enter a real designation.', 2, 80);
 
@@ -111,7 +111,7 @@ export function partnerPayload(v: PartnerFields): PartnerFields {
     company: v.company,
     company_type: v.company_type,
     website: v.website,
-    phone: v.phone,
+    phone: v.phone.replace('+', ''), // the sheet has always received digits only
     place: v.place,
     email: v.email,
     contact_name: v.contact_name,
@@ -135,17 +135,6 @@ function setError(id: string, message: string): void {
   else field.removeAttribute('aria-invalid');
 }
 
-/** Phone boxes take digits only, at most 12. */
-function digitsOnly(input: HTMLInputElement): void {
-  input.addEventListener('input', () => {
-    const digits = input.value.replace(/\D/g, '').slice(0, 12);
-    if (input.value !== digits) input.value = digits;
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && /\D/.test(e.key)) e.preventDefault();
-  });
-}
-
 export function initPartnerForm(): void {
   const form = document.getElementById('partner-form');
   const thanks = document.getElementById('partner-thanks');
@@ -155,7 +144,6 @@ export function initPartnerForm(): void {
   const endpoint = partnerEndpoint(location.search);
   const el = (k: Key) => form.elements.namedItem(k) as HTMLInputElement;
 
-  digitsOnly(el('phone'));
   // an edited field drops its error at once; the full check runs again on submit
   form.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
