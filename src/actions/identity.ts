@@ -2,7 +2,7 @@
 // checklist and decide. The mark says who a company is, not that it is green. Every step goes to the audit log.
 import { ActionError, defineAction } from 'astro:actions';
 import { z } from 'astro/zod';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, exists, sql } from 'drizzle-orm';
 import { env } from 'cloudflare:workers';
 import { db, schema } from '../db/client';
 import { noticeMail, sendMail } from '../lib/email';
@@ -10,8 +10,8 @@ import { refuseOwnCompany, requireAdmin, requireMember } from '../lib/guards';
 import { deleteFile, putFile } from '../lib/storage';
 import { checkbox, optText, reqText, entityId } from '../lib/validate';
 import { countryCodes } from '../lib/taxonomy';
-import { audit, auditRow } from '../lib/audit';
-import { checklist, domainOf, emailOnDomain, hasMetaTag, isIdentityChecked, newSiteToken, siteProof, txtRecords } from '../lib/identity';
+import { auditRow } from '../lib/audit';
+import { checklist, domainOf, emailOnDomain, hasMetaTag, identityReviewHash, isIdentityChecked, newSiteToken, siteProof, txtRecords } from '../lib/identity';
 import { hashToken } from '../lib/tokens';
 import { DAY, spend } from '../lib/throttle';
 
@@ -30,6 +30,29 @@ async function pendingFor(ctx: Parameters<typeof requireMember>[0], organization
 }
 
 const codeHash = (checkId: string, code: string) => hashToken(`${checkId}:${code}`);
+
+const { identityChecks: checks, organizations: orgs } = schema;
+const reviewHashField = z.string().regex(/^[0-9a-f]{64}$/).optional();
+const detailsChanged = () => new ActionError({ code: 'CONFLICT', message: 'The company changed its details. Review them again.' });
+const alreadyDecided = () => new ActionError({ code: 'CONFLICT', message: 'This request was already decided.' });
+
+async function reviewSnapshot(checkId: string, adminId: string, hash: string | undefined) {
+  const [row] = await db.select({ check: checks, org: { name: orgs.name, legalName: orgs.legalName, website: orgs.website } })
+    .from(checks).innerJoin(orgs, eq(orgs.id, checks.organizationId)).where(eq(checks.id, checkId));
+  if (!row) throw new ActionError({ code: 'NOT_FOUND', message: 'Request not found.' });
+  const { check, org } = row;
+  await refuseOwnCompany(adminId, check.organizationId);
+  if (check.status !== 'pending') throw alreadyDecided();
+  if (hash !== await identityReviewHash(org, check)) throw detailsChanged();
+
+  // Compare those same values at write time. The company or another reviewer can write after the read above.
+  const current = and(eq(checks.id, checkId), eq(checks.organizationId, check.organizationId), eq(checks.status, 'pending'), eq(checks.registrationNumber, check.registrationNumber),
+    eq(checks.registrationCountry, check.registrationCountry), eq(checks.workEmail, check.workEmail),
+    sql`${checks.note} IS ${check.note}`, sql`${checks.documentKey} IS ${check.documentKey}`,
+    exists(db.select({ id: orgs.id }).from(orgs).where(and(eq(orgs.id, checks.organizationId), eq(orgs.name, org.name),
+      sql`${orgs.legalName} IS ${org.legalName}`, sql`${orgs.website} IS ${org.website}`))))!;
+  return { check, org, current };
+}
 
 export const identity = {
   request: defineAction({
@@ -154,22 +177,31 @@ export const identity = {
   /** admins tick (or untick) the checklist items only they can check: the registry match and the short call */
   tick: defineAction({
     accept: 'form',
-    input: z.object({ checkId: entityId(), item: z.enum(['registration', 'call']), done: checkbox, note: optText(300) }),
-    handler: async ({ checkId, item, done, note }, ctx) => {
+    input: z.object({
+      checkId: entityId(), reviewHash: reviewHashField, note: optText(300),
+      tick: z.enum(['registration-on', 'registration-off', 'call-on', 'call-off']).optional(),
+      item: z.enum(['registration', 'call']).optional(), done: checkbox,
+    }).refine((v) => v.tick || v.item, { path: ['item'], error: 'Choose a checklist item.' }),
+    handler: async (input, ctx) => {
       const admin = requireAdmin(ctx);
-      const check = await db.query.identityChecks.findFirst({ where: eq(schema.identityChecks.id, checkId), columns: { id: true, organizationId: true, status: true } });
-      if (!check) throw new ActionError({ code: 'NOT_FOUND', message: 'Request not found.' });
-      await refuseOwnCompany(admin.id, check.organizationId);
-      if (check.status !== 'pending') throw new ActionError({ code: 'CONFLICT', message: 'This request was already decided.' });
+      const { checkId, reviewHash, note } = input;
+      const { check, current } = await reviewSnapshot(checkId, admin.id, reviewHash);
+      const item = input.tick ? (input.tick.startsWith('registration') ? 'registration' : 'call') : input.item!;
+      const done = input.tick ? input.tick.endsWith('-on') : input.done;
       const now = new Date();
       const set = item === 'registration'
         ? { registrationCheckedAt: done ? now : null, registrationCheckedBy: done ? admin.id : null }
         : { callDoneAt: done ? now : null, callDoneBy: done ? admin.id : null };
-      await db.batch([
-        db.update(schema.identityChecks).set({ ...set, updatedAt: now }).where(eq(schema.identityChecks.id, checkId)),
+      const [, ticked] = await db.batch([
         auditRow({ organizationId: check.organizationId, subjectType: 'identity_check', subjectId: checkId, actorUserId: admin.id, action: item,
-          result: done ? 'pass' : 'info', detail: note ?? (done ? 'Ticked' : 'Unticked') }),
+          result: done ? 'pass' : 'info', detail: note ?? (done ? 'Ticked' : 'Unticked') },
+          exists(db.select({ id: checks.id }).from(checks).where(current))),
+        db.update(checks).set({ ...set, updatedAt: now }).where(current).returning({ id: checks.id }),
       ]);
+      if (!ticked.length) {
+        await reviewSnapshot(checkId, admin.id, reviewHash);
+        throw detailsChanged();
+      }
       return { item, done };
     },
   }),
@@ -178,47 +210,49 @@ export const identity = {
     accept: 'form',
     input: z.object({
       checkId: entityId(),
+      reviewHash: reviewHashField,
       decision: z.enum(['approved', 'rejected']),
       reason: optText(500),
-      // the review form carries the admin's own checklist ticks, recorded before the decision
+      // the review form carries the admin's own checklist ticks, recorded with the decision
       registration: checkbox,
       call: checkbox,
     }).refine((v) => v.decision === 'approved' || !!v.reason, { path: ['reason'], error: 'Say what is missing, so the company can fix it.' }),
-    handler: async ({ checkId, decision, reason, registration, call }, ctx) => {
+    handler: async ({ checkId, reviewHash, decision, reason, registration, call }, ctx) => {
       const admin = requireAdmin(ctx);
-      let check = await db.query.identityChecks.findFirst({ where: eq(schema.identityChecks.id, checkId) });
-      if (!check) throw new ActionError({ code: 'NOT_FOUND', message: 'Request not found.' });
-      await refuseOwnCompany(admin.id, check.organizationId);
-      if (check.status !== 'pending') throw new ActionError({ code: 'CONFLICT', message: 'This request was already decided.' });
+      const { check, org, current } = await reviewSnapshot(checkId, admin.id, reviewHash);
       const now = new Date();
-      const ticks = [
-        ...(registration && !check.registrationCheckedAt ? [{ set: { registrationCheckedAt: now, registrationCheckedBy: admin.id }, action: 'registration' }] : []),
-        ...(call && !check.callDoneAt ? [{ set: { callDoneAt: now, callDoneBy: admin.id }, action: 'call' }] : []),
-      ];
-      if (ticks.length) {
-        await db.batch(ticks.flatMap((t) => [
-          db.update(schema.identityChecks).set(t.set).where(and(eq(schema.identityChecks.id, checkId), eq(schema.identityChecks.status, 'pending'))),
-          auditRow({ organizationId: check!.organizationId, subjectType: 'identity_check', subjectId: checkId, actorUserId: admin.id, action: t.action, result: 'pass', detail: 'Ticked' }),
-        ]) as [ReturnType<typeof auditRow>, ...ReturnType<typeof auditRow>[]]);
-        check = { ...check, ...Object.assign({}, ...ticks.map((t) => t.set)) };
-      }
-      const org = (await db.query.organizations.findFirst({ where: eq(schema.organizations.id, check!.organizationId), columns: { website: true } }))!;
-      if (decision === 'approved' && !checklist(check!, org.website).complete) {
+      const tickRegistration = registration && !check.registrationCheckedAt;
+      const tickCall = call && !check.callDoneAt;
+      const set = {
+        ...(tickRegistration ? { registrationCheckedAt: now, registrationCheckedBy: admin.id } : {}),
+        ...(tickCall ? { callDoneAt: now, callDoneBy: admin.id } : {}),
+      };
+      if (decision === 'approved' && !checklist({ ...check, ...set }, org.website).complete) {
         throw new ActionError({ code: 'BAD_REQUEST', message: 'Finish the checklist first: registration, business email and website, or a short call for what is missing.' });
       }
-      // two admins deciding at the same moment both pass the check above; in this batch the company changes only
-      // while the request is still pending, and the request is then decided only if it still is, so one decision wins
-      const stillPending = sql`EXISTS (SELECT 1 FROM identity_checks WHERE id = ${checkId} AND status = 'pending')`;
-      const [, decided] = await db.batch([
-        db.update(schema.organizations).set({ identityCheckedAt: decision === 'approved' ? now : null, ...(decision === 'approved' ? { identityLapsed: null } : {}), updatedAt: now })
-          .where(and(eq(schema.organizations.id, check!.organizationId), stillPending)),
-        db.update(schema.identityChecks).set({ status: decision, reason, reviewedBy: admin.id, reviewedAt: now, updatedAt: now })
-          .where(and(eq(schema.identityChecks.id, checkId), eq(schema.identityChecks.status, 'pending'))).returning({ id: schema.identityChecks.id }),
+      const ready = and(current,
+        sql`${checks.registrationCheckedAt} IS ${check.registrationCheckedAt?.getTime() ?? null}`,
+        sql`${checks.callDoneAt} IS ${check.callDoneAt?.getTime() ?? null}`,
+        decision === 'approved' ? and(
+          sql`${checks.emailVerifiedAt} IS ${check.emailVerifiedAt?.getTime() ?? null}`, sql`${checks.emailDomain} IS ${check.emailDomain}`,
+          sql`${checks.siteVerifiedAt} IS ${check.siteVerifiedAt?.getTime() ?? null}`, sql`${checks.siteDomain} IS ${check.siteDomain}`,
+        ) : undefined);
+      const stillReady = exists(db.select({ id: checks.id }).from(checks).where(ready));
+      const entry = { organizationId: check.organizationId, subjectType: 'identity_check', subjectId: checkId, actorUserId: admin.id } as const;
+      const results = await db.batch([
+        db.update(orgs).set({ identityCheckedAt: decision === 'approved' ? now : null, ...(decision === 'approved' ? { identityLapsed: null } : {}), updatedAt: now })
+          .where(and(eq(orgs.id, check.organizationId), stillReady)),
+        ...(tickRegistration ? [auditRow({ ...entry, action: 'registration', result: 'pass', detail: 'Ticked' }, stillReady)] : []),
+        ...(tickCall ? [auditRow({ ...entry, action: 'call', result: 'pass', detail: 'Ticked' }, stillReady)] : []),
+        auditRow({ ...entry, action: decision, result: decision === 'approved' ? 'pass' : 'fail', detail: reason }, stillReady),
+        db.update(checks).set({ ...set, status: decision, reason, reviewedBy: admin.id, reviewedAt: now, updatedAt: now })
+          .where(ready).returning({ id: checks.id }),
       ]);
-      if (!decided.length) throw new ActionError({ code: 'CONFLICT', message: 'This request was already decided.' });
-      await audit({ organizationId: check!.organizationId, subjectType: 'identity_check', subjectId: checkId, actorUserId: admin.id, action: decision,
-        result: decision === 'approved' ? 'pass' : 'fail', detail: reason });
-      const owner = check!.requestedBy ? await db.query.user.findFirst({ where: eq(schema.user.id, check!.requestedBy), columns: { email: true } }) : null;
+      if (!(results.at(-1) as { id: string }[]).length) {
+        await reviewSnapshot(checkId, admin.id, reviewHash);
+        throw new ActionError({ code: 'CONFLICT', message: 'The checklist changed. Review it again.' });
+      }
+      const owner = check.requestedBy ? await db.query.user.findFirst({ where: eq(schema.user.id, check.requestedBy), columns: { email: true } }) : null;
       if (owner) {
         const lines = decision === 'approved'
           ? ['Your company page now shows "Identity checked".', 'It lasts a year; we will ask you to check again then.']
