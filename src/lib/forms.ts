@@ -9,11 +9,11 @@ export function isPersonName(s: string): boolean {
 }
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
 
-// Keep the international prefix and remove only phone formatting. Keep invalid input for the form to reject.
+// "+91 98765-43210" -> "+919876543210": spaces, brackets, dots, slashes, dashes of any kind and the invisible marks
+// phone apps copy along are dropped, the leading plus is kept. Anything else is left for the form to reject.
 export function normalizePhone(raw: string): string {
-  const phone = raw.trim();
-  if (!/^\+?[\d\s()-]+$/.test(phone)) return phone;
-  return phone.replace(/[\s()-]/g, '').replace(/^00/, '+');
+  const phone = raw.replace(/[\s().\/\p{Pd}\p{Cf}]/gu, '').replace(/^00/, '+');
+  return /^\+?\d+$/.test(phone) ? phone : raw.trim();
 }
 
 /** Between min and max characters, has a letter, and is not one character repeated ("aaaa"). */
