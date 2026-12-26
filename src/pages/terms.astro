@@ -68,17 +68,13 @@ const mail = `mailto:${site.email}`;
       <p>The site is provided as it is. As far as the law allows, we are not liable for loss that comes from using the site or from relying on what it shows, including loss caused by something a member published. Nothing in these terms limits liability that the law does not let us limit.</p>
     </section>
 
-    <Bead />
-    <section class="sp-stop sp-prose" aria-labelledby="t-changes">
+    <Bead last />
+    <section class="sp-stop sp-prose end" aria-labelledby="t-changes">
       <h2 id="t-changes">Changes</h2>
       <p>When we change these terms, we update the date at the top.</p>
     </section>
 
-    <Bead last />
-    <section class="sp-stop sp-prose end" aria-labelledby="t-law">
-      <h2 id="t-law">Governing law</h2>
-      <p><strong>TODO for the owners:</strong> state which country’s law governs these terms and which courts hear disputes. This is deliberately left open until the owners decide.</p>
-    </section>
+    {/* Add the governing-law section once the owners choose a jurisdiction. */}
   </RiverRail>
   <p class="sp-after">See also our <a href={page('privacy')}>privacy notice</a>.</p>
 </Spring>

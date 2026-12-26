@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isPersonName, normalizePhone } from '../src/lib/forms.ts';
+
+test('public forms accept real names across scripts', () => {
+  for (const name of ["O'Brien", 'O’Brien', 'Anne-Marie', 'Dr. Sharma', 'J. R. Rao', 'प्रिया शर्मा', 'அருண் குமார்', 'Jose\u0301 Silva', '李雷', 'A'.repeat(80)]) {
+    assert.equal(isPersonName(name), true, name);
+  }
+});
+
+test('public forms reject invalid names and keep the length limit', () => {
+  for (const name of ['', 'A', 'A\u0301', '42', '---', '👋', 'mail@example.com', 'example.com', 'https://example.com', 'A'.repeat(81)]) {
+    assert.equal(isPersonName(name), false, name);
+  }
+});
+
+test('phone normalization removes formatting without clipping digits', () => {
+  for (const [input, expected] of [
+    ['+91 (98765) 43210', '+919876543210'],
+    ['0091 98765-43210', '+919876543210'],
+    ['098765 43210', '09876543210'],
+    ['9876543210', '9876543210'],
+    ['+44 20 7946 0958', '+442079460958'],
+    ['+91 12345 67890 12345 67890', '+9112345678901234567890'],
+    ['98765.43210', '9876543210'],
+    ['030/901820', '030901820'],
+    ['\u202a+91 98765\u201143210\u202c', '+919876543210'],
+    ['+91 (0)98765 43210', '+9109876543210'],
+    ['123 ext 45', '123 ext 45'],
+  ]) {
+    assert.equal(normalizePhone(input), expected, input);
+  }
+});

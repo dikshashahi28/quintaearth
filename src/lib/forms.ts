@@ -3,14 +3,41 @@
 
 export const collapse = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hasLetter = (s: string): boolean => /\p{L}/u.test(s);
-export const isPersonName = (s: string): boolean => s.length >= 2 && s.length <= 80 && /^\p{L}+(?: \p{L}+)*$/u.test(s);
+export function isPersonName(s: string): boolean {
+  return s.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
+    /^(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*(?:\.? (?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*)*\.?$/u.test(s);
+}
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
+
+// "+91 98765-43210" -> "+919876543210": spaces, brackets, dots, slashes, dashes of any kind and the invisible marks
+// phone apps copy along are dropped, the leading plus is kept. Anything else is left for the form to reject.
+export function normalizePhone(raw: string): string {
+  const phone = raw.replace(/[\s().\/\p{Pd}\p{Cf}]/gu, '').replace(/^00/, '+');
+  return /^\+?\d+$/.test(phone) ? phone : raw.trim();
+}
 
 /** Between min and max characters, has a letter, and is not one character repeated ("aaaa"). */
 export function isMeaningfulText(s: string, min: number, max: number): boolean {
   if (s.length < min || s.length > max || !hasLetter(s)) return false;
   const compact = s.replace(/\s/g, '');
   return compact.length >= 2 && !/^(.)\1+$/.test(compact);
+}
+
+/** Share the pending state between native posts and forms that send with fetch. */
+export function setSubmitPending(button: HTMLButtonElement | null, pending: boolean): void {
+  if (!button) return;
+  const label = button.querySelector('.qe-btn-l');
+  if (label && button.dataset.pending !== undefined) {
+    if (pending) {
+      button.dataset.label = label.textContent ?? '';
+      label.textContent = button.dataset.pending;
+    } else if (button.dataset.label !== undefined) {
+      label.textContent = button.dataset.label;
+    }
+  }
+  button.disabled = pending;
+  if (pending) button.setAttribute('aria-busy', 'true');
+  else button.removeAttribute('aria-busy');
 }
 
 /**
