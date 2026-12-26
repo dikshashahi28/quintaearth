@@ -1330,11 +1330,15 @@ if evidence_key:
     A.action('listings.removeEvidence', {'key': evidence_key})
 for kind, broken in (
     ('truncated', test_png[:-1]), ('oversized chunk claim', test_png[:8] + b'\xff' * 4 + test_png[12:]),
-    ('trailing data', test_png + b'private-text'),
 ):
     st, j = L7.action('profile.setPhoto', files={'photo': ('broken.png', 'image/png', broken)})
     check(f'image privacy: rejects {kind} PNG', st == 400 and isinstance(j, dict) and 'JPG, PNG or WebP' in j.get('message', ''))
 check('image privacy: malformed uploads leave the public photo intact', anon.req('GET', f'/files/{photo_key}')[2] == expected_png)
+# some phones and editors leave bytes after the end of the image: the photo is taken, the extra bytes are not published
+st, j = L7.action('profile.setPhoto', files={'photo': ('trailing.png', 'image/png', test_png + b'private-text')})
+check('image privacy: bytes after the end of a PNG are never published',
+      st == 200 and j.get('key') != photo_key and anon.req('GET', f'/files/{j.get("key", "")}')[2] == expected_png)
+
 # --- lost work (26 Dec): a session that ends mid-form, a reply to an enquiry closed meanwhile, list entries that do not fit ---
 BUPW = f'later-{RUN}-password'  # the buyer's password since the password checks above
 ENC = {'Content-Type': 'application/x-www-form-urlencoded'}

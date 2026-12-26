@@ -31,8 +31,7 @@ function controls(form: HTMLFormElement): { id: string; el: Control; box: boolea
   const seen = new Map<string, number>();
   return [...form.elements].flatMap((el) => {
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return [];
-    // an admin's ticks vouch for what was on screen then: after signing in again they are ticked afresh
-    if (!el.name || el.disabled || 'noDraft' in el.dataset || /password|one-time-code/.test(el.autocomplete) || /password|code|token/i.test(el.name)) return [];
+    if (!el.name || el.disabled || /password|one-time-code/.test(el.autocomplete) || /password|code|token/i.test(el.name)) return [];
     if (!(el instanceof HTMLSelectElement) && el.readOnly) return [];
     if (/^(hidden|password|file|submit|button|reset|image)$/.test(el.type)) return [];
     const box = el.type === 'checkbox' || el.type === 'radio';
