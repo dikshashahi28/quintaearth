@@ -70,3 +70,11 @@ export function fieldError(msgs: string[] | undefined, empty: string) {
   if (!msgs?.length) return undefined;
   return msgs.map((m) => (/expected string, received (null|undefined)/.test(m) ? empty : m)).join(' ');
 }
+
+/** the reply typed in a post that did not send it (refused, or the button closed or reopened the enquiry), to show again */
+export async function unsentReply(request: Request) {
+  try {
+    const body = String((await request.formData()).get('body') ?? '');
+    return body.trim() ? body : '';
+  } catch { return ''; }
+}

@@ -9,7 +9,7 @@ import Thread from '../../../components/members/enquiries/Thread.astro';
 import { dashContext } from '../../../lib/dash-context';
 import { actionErrorMessage } from '../../../components/members/forms/errors';
 import { inbox, thread } from '../../../db/queries/dashboard';
-import { authorNames, fieldError, listDate, listingName, withQuery } from '../../../components/members/enquiries/data';
+import { authorNames, fieldError, listDate, listingName, unsentReply, withQuery } from '../../../components/members/enquiries/data';
 
 export const prerender = false;
 
@@ -19,7 +19,10 @@ const id = Astro.params.id ?? '';
 
 const replied = Astro.getActionResult(actions.enquiries.reply);
 const status = Astro.getActionResult(actions.enquiries.setStatus);
-if (replied?.data || status?.data) {
+// a reply still in the box when the enquiry is closed or reopened stays on the page, not sent
+const draft = replied?.error || status ? await unsentReply(Astro.request) : '';
+const note = !status?.data || !draft ? undefined : status.data.status === 'closed' ? 'Marked as closed. Your reply was not sent.' : 'Reopened. Your reply is below, not sent yet.';
+if (replied?.data || (status?.data && !draft)) {
   const done = replied?.data ? 'reply' : status?.data?.status === 'closed' ? 'closed' : 'reopened';
   return Astro.redirect(`${Astro.url.pathname}?flash=${done}`, 303);
 }
@@ -60,6 +63,6 @@ const back = withQuery('/dashboard/enquiries', { org, inbox: inboxParam, show: s
     tabs={{ open: withQuery('/dashboard/enquiries', { org, inbox: inboxParam }), closed: withQuery('/dashboard/enquiries', { org, inbox: inboxParam, show: 'closed' }) }}
     items={items} currentId={id} label="Enquiries" mode="thread">
     <Thread enquiry={enquiry} messages={t.messages} side="company" viewerId={user.id} companyName={receiverName}
-      listing={listing} names={names} base={`/dashboard/enquiries/${id}`} error={error} unread={t.unread} />
+      listing={listing} names={names} base={`/dashboard/enquiries/${id}`} error={error} draft={draft} note={note} unread={t.unread} />
   </Inbox>
 </Dashboard>

@@ -1,6 +1,7 @@
 // Uploads post their own forms, so a reload would drop unsaved edits in the page's main form.
 // With JS, a dirty main form is saved first (same action, as a background post); only then is the upload sent.
 // If that save fails, the main form is submitted normally so its errors show. Without JS nothing changes.
+import { forgetDraft } from './draft';
 
 /** The text fields of a form's data, in order. Files are left out: they are never part of the main form. */
 export function snapshot(data: FormData): string {
@@ -30,10 +31,12 @@ export function saveFirst(main: HTMLFormElement, others: Iterable<HTMLFormElemen
       let ok = false;
       try {
         const res = await fetch(main.action, { method: 'POST', body: new FormData(main), headers: { Accept: 'application/json' } });
-        ok = res.ok;
+        // an ended session answers with the sign-in page, which is a 200 too
+        ok = res.ok && new URL(res.url).pathname !== '/signin';
       } catch { ok = false; }
       if (ok) {
         initial = snapshot(new FormData(main));
+        forgetDraft(main);
         form.submit();
       } else {
         busy = false;
