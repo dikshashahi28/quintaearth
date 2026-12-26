@@ -3,6 +3,14 @@
 // endorsement or a sustainability claim. A check lasts a year; a new name, legal name or website domain withdraws
 // it at once (company.update), and the dashboard then asks for a re-check.
 import { sql, type SQLWrapper } from 'drizzle-orm';
+import { hashToken } from './tokens';
+
+export const identityReviewHash = (
+  company: { name: string; legalName: string | null; website: string | null },
+  check: { id: string; registrationNumber: string; registrationCountry: string; workEmail: string; note: string | null; documentKey: string | null },
+) => hashToken(JSON.stringify([
+  check.id, company.name, company.legalName, company.website, check.registrationNumber, check.registrationCountry, check.workEmail, check.note, check.documentKey,
+]));
 
 export const CHECK_VALID_DAYS = 365;
 const DAY = 86_400_000;

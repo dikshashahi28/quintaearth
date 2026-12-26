@@ -86,6 +86,12 @@ def sql(q):
     out = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True).stdout
     return json.loads(out)[0]['results']
 
+def identity_review_fields(admin, check_id):
+    status, _, body = admin.req('GET', f'/admin?check={check_id}')
+    version = re.search(rb'name="reviewHash" value="([0-9a-f]{64})"', body)
+    assert status == 200 and version, f'Cannot open identity review {check_id} ({status})'
+    return {'checkId': check_id, 'reviewHash': version[1].decode()}
+
 def login(u, kind, company=''):
     u.form('/signin?_action=account.sendSignInLink', {'email': u.email, 'next': '/dashboard'})
     st, h, _ = follow_link(u, link_in(outbox(u.email)))
@@ -415,15 +421,16 @@ sql(f"update user set role='admin' where email='{C.email}'")
 C2 = User('admin'); C2.email = C.email
 C2.form('/signin?_action=account.sendSignInLink', {'email': C2.email}); follow_link(C2, link_in(outbox(C2.email)))
 check('admin can open identity doc', C2.req('GET', f'/files/{idkey}')[0] == 200, '')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'rejected'})
+CID_REVIEW = identity_review_fields(C2, CID)
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'rejected'})
 check('reject without reason -> 400', st == 400, f'{st}')
 # Phase 2: the admin works from a fixed checklist; approval needs it complete (registration + business email + website,
 # or a short call for what is missing). This request's email is not on the website's domain, so the call stands in.
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved'})
 check('Phase 2: approval with the checklist incomplete -> 400', st == 400 and 'checklist' in json.dumps(j), f'{st} {j}')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
 check('admin approves', st == 200, f'{st} {j}')
-st, j = C2.action('identity.review', {'checkId': CID, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+st, j = C2.action('identity.review', {**CID_REVIEW, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
 check('decided twice -> 409', st == 409, f'{st}')
 st, _, b = anon.req('GET', '/directory?checked=1')
 check('checked filter now includes company', OSLUG.encode() in b, '')
@@ -546,8 +553,9 @@ ts = [threading.Thread(target=lambda: ic.append(A.action('identity.request', {'o
 n_pending = sql(f"select count(*) n from identity_checks where organization_id='{OID}' and status='pending'")[0]['n']
 check('5 parallel identity requests: one pending, the rest 409', n_pending == 1 and ic.count(200) == 1 and ic.count(409) == 4, f'{sorted(ic)} pending={n_pending}')
 CID2 = sql(f"select id from identity_checks where organization_id='{OID}' and status='pending'")[0]['id']
+CID2_REVIEW = identity_review_fields(C2, CID2)
 rc = []
-ts = [threading.Thread(target=lambda d=d: rc.append((d, C2.action('identity.review', {'checkId': CID2, 'decision': d, 'reason': 'Need the certificate.', 'registration': 'on', 'call': 'on'})[0]))) for d in ('approved', 'rejected') * 3]
+ts = [threading.Thread(target=lambda d=d: rc.append((d, C2.action('identity.review', {**CID2_REVIEW, 'decision': d, 'reason': 'Need the certificate.', 'registration': 'on', 'call': 'on'})[0]))) for d in ('approved', 'rejected') * 3]
 [t.start() for t in ts]; [t.join() for t in ts]
 won = [d for d, st in rc if st == 200]
 row = sql(f"select c.status, o.identity_checked_at from identity_checks c join organizations o on o.id=c.organization_id where c.id='{CID2}'")[0]
@@ -975,9 +983,10 @@ check('identity: website check with no TXT record or meta tag -> 400, logged as 
 st, _, b = Bu.req('GET', f'/dashboard/identity?org={NCID}')
 check('identity: the owner sees the checklist and the TXT/meta value to publish', st == 200 and b'data-checklist' in b and b'quintaearth-verify=' in b, f'{st}')
 NCHK = sql(f"select id from identity_checks where organization_id='{NCID}' and status='pending'")[0]['id']
-st, j = C2.action('identity.tick', {'checkId': NCHK, 'item': 'registration', 'done': 'on', 'note': 'Matched on the MCA register'})
-st2, j2 = C2.action('identity.review', {'checkId': NCHK, 'decision': 'approved'})
-st3, j3 = C2.action('identity.review', {'checkId': NCHK, 'decision': 'approved', 'call': 'on'})
+NCHK_REVIEW = identity_review_fields(C2, NCHK)
+st, j = C2.action('identity.tick', {**NCHK_REVIEW, 'item': 'registration', 'done': 'on', 'note': 'Matched on the MCA register'})
+st2, j2 = C2.action('identity.review', {**NCHK_REVIEW, 'decision': 'approved'})
+st3, j3 = C2.action('identity.review', {**NCHK_REVIEW, 'decision': 'approved', 'call': 'on'})
 check('identity: registration ticked + email confirmed is not enough without website or call (400); with the call, approved', st == 200 and st2 == 400 and st3 == 200, f'{st} {st2} {st3} {j3}')
 acts = [r['action'] for r in sql(f"select action from audit_log where subject_id='{NCHK}' order by created_at")]
 check('identity: every step is in the audit log (who, what, result)', all(a in acts for a in ['requested', 'email-code-sent', 'email', 'website', 'registration', 'call', 'approved']), str(acts))
@@ -1067,16 +1076,18 @@ check('fix 2: the "make the file public" box is shown to owners only', b'name="f
 
 # 3: email and website ticks are bound to the domain they proved
 NCHK3 = sql(f"select id from identity_checks where organization_id='{NCID}' and status='pending'")[0]['id']
+NCHK3_REVIEW = identity_review_fields(C2, NCHK3)
 RDOM = f'race{RUN}.example'
 sql(f"update identity_checks set email_verified_at={NOWMS}, email_domain='{RDOM}', site_verified_at={NOWMS}, site_method='dns', site_domain='elsewhere{RUN}.example' where id='{NCHK3}'")
-C2.action('identity.tick', {'checkId': NCHK3, 'item': 'registration', 'done': 'on'})
-st1, j1 = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'approved'})
+C2.action('identity.tick', {**NCHK3_REVIEW, 'item': 'registration', 'done': 'on'})
+st1, j1 = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'approved'})
 check('fix 3: a website proof made on another domain does not count (approval 400)', st1 == 400, f'{st1} {j1}')
 sql(f"update identity_checks set site_domain='{RDOM}' where id='{NCHK3}'")
 _, _, bi = Bu.req('GET', f'/dashboard/identity?org={NCID}')
 st2, j2 = Bu.action('company.update', {'organizationId': NCID, 'name': f'Race Co {RUN}', 'website': f'moved{RUN}.example', 'legalName': f'Race Co {RUN} Pvt Ltd'})
 row = sql(f"select email_verified_at e, email_domain ed, site_verified_at s, site_domain sd from identity_checks where id='{NCHK3}'")[0]
-st3, j3 = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'approved'})
+NCHK3_REVIEW = identity_review_fields(C2, NCHK3)
+st3, j3 = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'approved'})
 check('fix 3: a new website domain clears the email and website proofs of the pending request (logged); approval then 400',
       st2 == 200 and row == {'e': None, 'ed': None, 's': None, 'sd': None} and st3 == 400
       and sql(f"select count(*) n from audit_log where subject_id='{NCHK3}' and action='domain-changed'")[0]['n'] == 1, f'{st2} {row} {st3}')
@@ -1085,8 +1096,8 @@ check('fix 3: the checklist compares the proved domains with the website (source
 
 # 4: an admin cannot review their own company (identity tick/review, wording review)
 sql(f"insert into members (organization_id, user_id, role, created_at) select '{NCID}', id, 'member', {NOWMS} from user where email='{C.email}'")
-st1, _ = C2.action('identity.tick', {'checkId': NCHK3, 'item': 'call', 'done': 'on'})
-st2, _ = C2.action('identity.review', {'checkId': NCHK3, 'decision': 'rejected', 'reason': 'Own company.'})
+st1, _ = C2.action('identity.tick', {**NCHK3_REVIEW, 'item': 'call', 'done': 'on'})
+st2, _ = C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'rejected', 'reason': 'Own company.'})
 st, j = Bu.action('listings.save', {'organizationId': NCID, 'name': f'Eco pump {RUN}', 'kind': 'product', 'status': 'published', 'description': 'An eco pump.'})
 EP = j.get('id') if st == 200 else ''
 eph = sql(f"select green_hash h from listings where id='{EP}'")[0]['h']
@@ -1100,7 +1111,7 @@ check('fix 4: an admin on the company\'s team cannot tick, decide its identity c
 sql(f"delete from members where organization_id='{NCID}' and user_id=(select id from user where email='{C.email}')")
 st5, _ = C2.action('moderation.review', {'type': 'listing', 'id': EP, 'hash': eph, 'decision': 'approved'})
 check('fix 4: off the team, the same admin can decide it', st5 == 200, f'{st5}')
-C2.action('identity.review', {'checkId': NCHK3, 'decision': 'rejected', 'reason': 'Test done.'})
+C2.action('identity.review', {**NCHK3_REVIEW, 'decision': 'rejected', 'reason': 'Test done.'})
 
 # 5: the old 201-1000 size is cleared (not guessed); a public company with no size is asked to pick one first
 mig = open(REPO + '/migrations/0006_phase2_profiles.sql').read()
@@ -1160,6 +1171,74 @@ secs = len(re.findall(rb'<section class="pp-part pp-sec', b9))
 bio = 1 if b'class="pp-bio' in b9 else 0
 check('fix 9: person page: Works at, Industries, Services, Open to, Languages and Works on each have a bead on the rail',
       secs >= 5 and rails == secs + bio and b'data-works-at' in b9 and b'data-languages' in b9 and b'data-goals' in b9 and b'pp-side' not in b9, f'rails={rails} secs={secs} bio={bio}')
+
+# --- Identity checked review regressions ---
+
+older_org = A.action('company.create', {'name': f'Older Review {RUN}'})[1]['id']
+review_org = A.action('company.create', {'name': f'Current Review {RUN}'})[1]['id']
+review_request = {'organizationId': review_org, 'registrationNumber': f'QA{RUN}', 'registrationCountry': 'IN', 'workEmail': 'ops@example.com'}
+older_check = A.action('identity.request', {**review_request, 'organizationId': older_org})[1]['id']
+review_id = A.action('identity.request', review_request)[1]['id']
+review_fields = identity_review_fields(C2, review_id)
+review_url = f'/admin?check={review_id}'
+draft_note = 'Keep the review note.'
+draft = {**review_fields, 'reason': draft_note, 'registration': 'on'}
+status, _, body = C2.form(f'{review_url}&_action=identity.review', {**draft, 'decision': 'approved'})
+check('identity review: refused approval keeps the selected request, note and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body and draft_note.encode() in body
+      and re.search(rb'name="registration"[^>]* checked', body) and b'Finish the checklist first' in body)
+status, _, body = C2.form(f'{review_url}&_action=identity.review', {**review_fields, 'decision': 'rejected', 'call': 'on'})
+check('identity review: asking without a note keeps the selected request and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body
+      and re.search(rb'name="call"[^>]* checked', body) and b'Say what is missing' in body)
+status, _, body = C2.form(f'{review_url}&_action=identity.tick', {**draft, 'tick': 'invalid'})
+check('identity review: refused tick keeps the selected request, note and checkbox',
+      status == 400 and f'name="checkId" value="{review_id}"'.encode() in body and draft_note.encode() in body
+      and re.search(rb'name="registration"[^>]* checked', body))
+status, _, body = C2.form(f'{review_url}&_action=identity.tick', {**draft, 'tick': 'call-on'})
+check('identity review: saving a checklist tick keeps the draft and records the tick',
+      status == 200 and draft_note.encode() in body and re.search(rb'name="registration"[^>]* checked', body)
+      and b'data-item="call" data-done="1"' in body)
+status, _, body = C2.req('GET', '/admin?check=missing-review')
+check('identity review: missing request shows a notice and selects nothing',
+      status == 200 and b'This request is no longer waiting for review' in body and b'id="identity-review"' not in body)
+
+renamed = {'organizationId': review_org, 'name': f'Current Review Renamed {RUN}'}
+save_status, _ = A.action('company.update', renamed)
+status, response = C2.action('identity.tick', {**review_fields, 'item': 'registration', 'done': 'on'})
+check('identity review: a rename before a tick refuses the stale form',
+      save_status == 200 and status == 409 and 'company changed its details' in json.dumps(response))
+review_fields = identity_review_fields(C2, review_id)
+tick_statuses = [C2.action('identity.tick', {**review_fields, 'item': item, 'done': 'on'})[0] for item in ('registration', 'call')]
+renamed['legalName'] = f'Registered Review Company {RUN}'
+save_status, _ = A.action('company.update', renamed)
+row = sql(f"select registration_checked_at, registration_checked_by, call_done_at, call_done_by from identity_checks where id='{review_id}'")[0]
+audit_count = sql(f"select count(*) n from audit_log where subject_id='{review_id}' and action='review-details-changed'")[0]['n']
+check('identity review: changing the name or legal name clears existing admin ticks and records the change',
+      tick_statuses == [200, 200] and save_status == 200 and all(value is None for value in row.values()) and audit_count == 2)
+status, response = C2.action('identity.review', {**review_fields, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+row = sql(f"select c.status, o.identity_checked_at from identity_checks c join organizations o on o.id=c.organization_id where c.id='{review_id}'")[0]
+decisions = sql(f"select count(*) n from audit_log where subject_id='{review_id}' and action='approved'")[0]['n']
+check('identity review: a stale approval writes neither a decision nor a badge nor an audit entry',
+      status == 409 and 'company changed its details' in json.dumps(response) and row == {'status': 'pending', 'identity_checked_at': None} and decisions == 0)
+
+review_fields = identity_review_fields(C2, review_id)
+status, _ = C2.action('identity.review', {**review_fields, 'decision': 'approved', 'registration': 'on', 'call': 'on'})
+status2, _, body = C2.req('GET', review_url)
+older_state = sql(f"select status from identity_checks where id='{older_check}'")[0]['status']
+check('identity review: fresh approval affects only this company and reopening the decided request selects nothing',
+      status == 200 and status2 == 200 and older_state == 'pending' and b'This request is no longer waiting for review' in body and b'id="identity-review"' not in body)
+
+save_status, _ = A.action('company.update', {**renamed, 'website': 'new-review.example'})
+recheck_status, response = A.action('identity.request', review_request)
+recheck_fields = identity_review_fields(C2, response['id'])
+reason = 'Please attach the current registration certificate.'
+reject_status, _ = C2.action('identity.review', {**recheck_fields, 'decision': 'rejected', 'reason': reason})
+status, _, body = A.req('GET', f'/dashboard/identity?org={review_org}')
+resend_status, _ = A.action('identity.request', review_request)
+check('identity review: a rejected re-check shows the decision and note and accepts another request',
+      [save_status, recheck_status, reject_status, status, resend_status] == [200] * 5
+      and b'Re-check needed' in body and b'We could not complete the check.' in body and reason.encode() in body and b'Send again' in body)
 
 fails = [r for r in results if r[1] == 'FAIL']
 print(f'\n{len(results) - len(fails)}/{len(results)} passed')

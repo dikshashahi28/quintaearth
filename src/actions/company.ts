@@ -1,7 +1,7 @@
 // Company pages (/companies/[slug]) and their team.
 import { ActionError, defineAction } from 'astro:actions';
 import { z } from 'astro/zod';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNull, sql } from 'drizzle-orm';
 import { env } from 'cloudflare:workers';
 import { db, schema } from '../db/client';
 import { sendMail, noticeMail } from '../lib/email';
@@ -107,7 +107,7 @@ export const company = {
       const { user, membership } = await requireMember(ctx, input.organizationId);
       const id = input.organizationId;
       const before = (await db.query.organizations.findFirst({ where: eq(schema.organizations.id, id),
-        columns: { name: true, legalName: true, website: true, published: true, identityCheckedAt: true, logoKey: true, greenReview: true, greenHash: true } }))!;
+        columns: { name: true, legalName: true, website: true, published: true, logoKey: true, greenReview: true, greenHash: true } }))!;
       // a public page always carries a logo: the directory card, the head stone and the enquiry form all show it
       if (input.published && !before.logoKey) throw new ActionError({ code: 'BAD_REQUEST', message: 'Add a logo before showing the company page publicly.' });
       // what "Identity checked" vouches for (the name, the legal name, the website people land on) and whether the
@@ -117,22 +117,23 @@ export const company = {
         || (before.legalName ?? null) !== legalName)) {
         throw new ActionError({ code: 'FORBIDDEN', message: 'Only owners can change the company name, legal name, website or whether the page is public.' });
       }
-      // a new name, legal name or website domain withdraws the check; the dashboard asks for a re-check
-      const lapsed = before.identityCheckedAt
-        ? before.name !== input.name ? 'name' : (before.legalName ?? null) !== legalName ? 'legal-name' : domainOf(before.website) !== domainOf(input.website) ? 'domain' : null
-        : null;
-      // a new website domain also undoes the email and website proofs of a request still in review: they proved the old domain
-      const domainMoved = domainOf(before.website) !== domainOf(input.website);
-      const pendingCheck = domainMoved ? await db.query.identityChecks.findFirst({
-        where: and(eq(schema.identityChecks.organizationId, id), eq(schema.identityChecks.status, 'pending')),
-        columns: { id: true, emailVerifiedAt: true, siteVerifiedAt: true },
-      }) : null;
-      const unprove = pendingCheck && (pendingCheck.emailVerifiedAt || pendingCheck.siteVerifiedAt) ? [
-        db.update(schema.identityChecks).set({ emailVerifiedAt: null, emailDomain: null, emailCodeHash: null, emailCodeExpiresAt: null, siteVerifiedAt: null, siteMethod: null,
-          siteDomain: null, updatedAt: new Date() }).where(and(eq(schema.identityChecks.id, pendingCheck.id), eq(schema.identityChecks.status, 'pending'))),
-        auditRow({ organizationId: id, subjectType: 'identity_check', subjectId: pendingCheck.id, actorUserId: user.id, action: 'domain-changed', result: 'info',
-          detail: `Website domain changed from ${domainOf(before.website) ?? 'none'} to ${domainOf(input.website) ?? 'none'}: email and website proofs cleared` }),
-      ] : [];
+      const { organizations: orgs, identityChecks: checks } = schema;
+      const company = eq(orgs.id, id);
+      const pending = and(eq(checks.organizationId, id), eq(checks.status, 'pending'));
+      // If another save changed the website since the read, a different submitted URL may belong to a new domain.
+      const domainMoved = sql`${orgs.website} IS NOT ${input.website} AND
+        (${orgs.website} IS NOT ${before.website} OR ${domainOf(before.website) !== domainOf(input.website)})`;
+      const changed = sql<'name' | 'legal-name' | 'domain' | null>`CASE
+        WHEN ${orgs.name} IS NOT ${input.name} THEN 'name'
+        WHEN ${orgs.legalName} IS NOT ${legalName} THEN 'legal-name'
+        WHEN ${domainMoved} THEN 'domain' END`;
+      const lapse = sql<'name' | 'legal-name' | 'domain' | null>`CASE WHEN ${orgs.identityCheckedAt} IS NOT NULL THEN ${changed} END`;
+      const pendingId = sql<string>`(${db.select({ id: checks.id }).from(checks).where(pending)})`;
+      const companyChanged = exists(db.select({ id: orgs.id }).from(orgs).where(and(company, sql`${changed} IS NOT NULL`)));
+      const domainChanged = exists(db.select({ id: orgs.id }).from(orgs).where(and(company, domainMoved)));
+      const hasProof = exists(db.select({ id: checks.id }).from(checks).where(and(pending,
+        sql`(${checks.emailVerifiedAt} IS NOT NULL OR ${checks.siteVerifiedAt} IS NOT NULL)`)));
+      const auditCheck = { organizationId: id, subjectType: 'identity_check', subjectId: pendingId, actorUserId: user.id, result: 'info' } as const;
       const industries = uniq(input.industries), subs = uniq(input.subs), operates = uniq(input.operates);
       const caseStudies: CaseStudy[] = input.caseTitle.map((title, i) => ({ title: title ?? '', client: input.caseClient[i] ?? null, summary: input.caseSummary[i] ?? null }))
         .filter((c) => c.title || c.client || c.summary).map((c) => ({ ...c, title: c.title || c.client || 'Case study' }));
@@ -143,26 +144,39 @@ export const company = {
       const visible = { name: input.name, published: input.published, greenReview: green.greenReview };
       // the company's search row and its listings' rows (they carry its name and visibility) change in the same batch
       const listingRows = await companyListingRows(id, visible);
-      await db.batch([
-        db.update(schema.organizations).set({
-          ...(lapsed ? { identityCheckedAt: null, identityLapsed: lapsed } : {}),
+      const now = new Date();
+      const [identity] = await db.batch([
+        db.select({ lapsed: lapse }).from(orgs).where(company),
+        // Invalidate the pending checklist and any badge granted just before this save in the same batch.
+        auditRow({ ...auditCheck, action: 'review-details-changed', detail: 'Company details changed. Registration and call checks cleared.' },
+          sql`${pendingId} IS NOT NULL AND ${companyChanged}`),
+        auditRow({ ...auditCheck, action: 'domain-changed', detail: 'Website domain changed. Email and website proofs cleared.' },
+          sql`${domainChanged} AND ${hasProof}`),
+        db.update(checks).set({ registrationCheckedAt: null, registrationCheckedBy: null, callDoneAt: null, callDoneBy: null, updatedAt: now })
+          .where(and(pending, companyChanged)),
+        db.update(checks).set({ emailVerifiedAt: null, emailDomain: null, emailCodeHash: null, emailCodeExpiresAt: null, siteVerifiedAt: null, siteMethod: null,
+          siteDomain: null, updatedAt: now }).where(and(pending, domainChanged)),
+        auditRow({ organizationId: id, subjectType: 'organization', subjectId: id, actorUserId: user.id, action: 'lapsed', result: 'info',
+          detail: sql`${'"Identity checked" withdrawn: the '} ||
+            (SELECT replace(${lapse}, '-', ' ') FROM ${orgs} WHERE ${company}) || ' changed'` },
+          exists(db.select({ id: orgs.id }).from(orgs).where(and(company, sql`${lapse} IS NOT NULL`)))),
+        db.update(orgs).set({
+          identityCheckedAt: sql`CASE WHEN ${lapse} IS NULL THEN ${orgs.identityCheckedAt} END`,
+          identityLapsed: sql`coalesce(${lapse}, ${orgs.identityLapsed})`,
           name: input.name, legalName, description: input.description, research: input.research, city: input.city, country: input.country, size: input.size,
           foundedYear: input.foundedYear, website: input.website, linkedin: input.linkedin, youtube: input.youtube, xUrl: input.x, instagram: input.instagram,
-          facebook: input.facebook, caseStudies: caseStudies.length ? caseStudies : null, published: input.published, ...green, updatedAt: new Date(),
-        }).where(eq(schema.organizations.id, id)),
+          facebook: input.facebook, caseStudies: caseStudies.length ? caseStudies : null, published: input.published, ...green, updatedAt: now,
+        }).where(company),
         ...setTags('organization', id, 'industry', industries),
         ...setTags('organization', id, 'sub', subs),
         ...setTags('organization', id, 'sdg', uniq(input.sdgs)),
         ...setTags('organization', id, 'operates', operates),
         ...searchRows('organization', id, organizationDoc({ ...input, legalName, caseStudies, greenReview: green.greenReview }, { industry: industries, sub: subs, operates })),
         ...listingRows,
-        ...unprove,
-        ...(lapsed ? [auditRow({ organizationId: id, subjectType: 'organization', subjectId: id, actorUserId: user.id, action: 'lapsed', result: 'info',
-          detail: `"Identity checked" withdrawn: the ${lapsed === 'legal-name' ? 'legal name' : lapsed === 'domain' ? 'website domain' : 'name'} changed` })] : []),
         ...(green.greenReview === 'pending' && before.greenReview !== 'pending' ? [auditRow({ organizationId: id, subjectType: 'organization', subjectId: id, actorUserId: user.id,
           action: 'green-flagged', result: 'info', detail: green.greenTerms })] : []),
       ]);
-      return { published: input.published, review: green.greenReview, lapsed };
+      return { published: input.published, review: green.greenReview, lapsed: identity[0]?.lapsed ?? null };
     },
   }),
 
