@@ -3,13 +3,13 @@ import test from 'node:test';
 import { isPersonName, normalizePhone } from '../src/lib/forms.ts';
 
 test('public forms accept real names across scripts', () => {
-  for (const name of ["O'Brien", 'O’Brien', 'Anne-Marie', 'Dr. Sharma', 'J. R. Rao', 'R.K. Sharma', 'A.P.J. Abdul Kalam', 'ஆர்.கே. நாராயணன்', 'प्रिया शर्मा', 'அருண் குமார்', 'Jose\u0301 Silva', '李雷', 'A'.repeat(80)]) {
+  for (const name of ["O'Brien", 'O’Brien', 'Anne-Marie', 'Dr. Sharma', 'J. R. Rao', 'R.K. Sharma', 'A.P.J. Abdul Kalam', 'ஆர்.கே. நாராயணன்', 'प्रिया शर्मा', 'அருண் குமார்', 'Jose\u0301 Silva', '李雷', 'محمد\u200cرضا', 'राज्\u200dकुमार', 'A'.repeat(80)]) {
     assert.equal(isPersonName(name), true, name);
   }
 });
 
 test('public forms reject invalid names and keep the length limit', () => {
-  for (const name of ['', 'A', 'A\u0301', '42', '---', '👋', 'mail@example.com', 'example.com', 'https://example.com', 'A'.repeat(81)]) {
+  for (const name of ['', 'A', 'A\u0301', 'A\u200d', '42', '---', '👋', 'mail@example.com', 'example.com', 'https://example.com', 'A'.repeat(81)]) {
     assert.equal(isPersonName(name), false, name);
   }
 });
@@ -28,6 +28,7 @@ test('phone normalization removes formatting without clipping digits', () => {
     ['+91 (0)98765 43210', '+919876543210'],
     ['+44 (0)20 7946 0958', '+442079460958'],
     ['0044 (0)20 7946 0958', '+442079460958'],
+    ['+44/(0)20 7946 0958', '+442079460958'],
     ['+39 (0)2 36763280', '+390236763280'],
     ['0039 (0)2 36763280', '+390236763280'],
     ['+225(0)7 78 76 78 21', '+2250778767821'],
