@@ -3,11 +3,10 @@
 
 export const collapse = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hasLetter = (s: string): boolean => /\p{L}/u.test(s);
-export function isPersonName(raw: string): boolean {
-  // initials written together ("R.K. Sharma") read like "R. K. Sharma"
-  const s = raw.replace(/(?<=^|[ .])((?:\p{L}\p{M}*){1,2})\.(?=\p{L})/gu, '$1. ');
-  return raw.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
-    /^(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*(?:\.? (?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*)*\.?$/u.test(s);
+// words with inner apostrophes or hyphens, a dot after any of them ("Dr. Sharma"), initials with or without a space ("R.K. Sharma")
+export function isPersonName(s: string): boolean {
+  return s.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
+    /^(?:(?:\p{L}\p{M}*){1,2}\.(?=\p{L})|(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*\.? )*(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*\.?$/u.test(s);
 }
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
 
