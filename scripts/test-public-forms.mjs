@@ -3,7 +3,7 @@ import test from 'node:test';
 import { isPersonName, normalizePhone } from '../src/lib/forms.ts';
 
 test('public forms accept real names across scripts', () => {
-  for (const name of ["O'Brien", 'O’Brien', 'Anne-Marie', 'Dr. Sharma', 'J. R. Rao', 'प्रिया शर्मा', 'அருண் குமார்', 'Jose\u0301 Silva', '李雷', 'A'.repeat(80)]) {
+  for (const name of ["O'Brien", 'O’Brien', 'Anne-Marie', 'Dr. Sharma', 'J. R. Rao', 'R.K. Sharma', 'A.P.J. Abdul Kalam', 'ஆர்.கே. நாராயணன்', 'प्रिया शर्मा', 'அருண் குமார்', 'Jose\u0301 Silva', '李雷', 'A'.repeat(80)]) {
     assert.equal(isPersonName(name), true, name);
   }
 });
@@ -25,7 +25,8 @@ test('phone normalization removes formatting without clipping digits', () => {
     ['98765.43210', '9876543210'],
     ['030/901820', '030901820'],
     ['\u202a+91 98765\u201143210\u202c', '+919876543210'],
-    ['+91 (0)98765 43210', '+9109876543210'],
+    ['+91 (0)98765 43210', '+919876543210'],
+    ['+44 (0)20 7946 0958', '+442079460958'],
     ['123 ext 45', '123 ext 45'],
   ]) {
     assert.equal(normalizePhone(input), expected, input);

@@ -3,8 +3,10 @@
 
 export const collapse = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hasLetter = (s: string): boolean => /\p{L}/u.test(s);
-export function isPersonName(s: string): boolean {
-  return s.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
+export function isPersonName(raw: string): boolean {
+  // initials written together ("R.K. Sharma") read like "R. K. Sharma"
+  const s = raw.replace(/(?<=^|[ .])((?:\p{L}\p{M}*){1,2})\.(?=\p{L})/gu, '$1. ');
+  return raw.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
     /^(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*(?:\.? (?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*)*\.?$/u.test(s);
 }
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
@@ -12,7 +14,9 @@ export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._
 // "+91 98765-43210" -> "+919876543210": spaces, brackets, dots, slashes, dashes of any kind and the invisible marks
 // phone apps copy along are dropped, the leading plus is kept. Anything else is left for the form to reject.
 export function normalizePhone(raw: string): string {
-  const phone = raw.replace(/[\s().\/\p{Pd}\p{Cf}]/gu, '').replace(/^00/, '+');
+  const plain = raw.replace(/\p{Cf}/gu, '').trim();
+  // "+44 (0)20 ...": the (0) is dialled only inside the country
+  const phone = (/^(?:\+|00)/.test(plain) ? plain.replace('(0)', '') : plain).replace(/[\s().\/\p{Pd}]/gu, '').replace(/^00/, '+');
   return /^\+?\d+$/.test(phone) ? phone : raw.trim();
 }
 
