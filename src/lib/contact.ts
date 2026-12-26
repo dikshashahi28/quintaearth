@@ -10,16 +10,18 @@ const YEARS = /^(?:(?:19|20)\d\d(?:[ ().\-\u00a0]+|$))+$/;
 const DATE = /(?<![\d.-])(?:(?:19|20)\d\d([.-])\d{1,2}\1\d{1,2}|\d{1,2}([.-])\d{1,2}\2(?:19|20)\d\d)(?![.-]?\d)/g;
 // "26.12.26 - 31.12.26": two-digit years count only in a range, with real days and months
 const D = '(?:0?[1-9]|[12]\\d|3[01])', M = '(?:0?[1-9]|1[0-2])';
-const SHORT_DATES = new RegExp(`(?<![\\d.-])${D}([.-])${M}\\1\\d\\d ?- ?${D}\\1${M}\\1\\d\\d(?![.-]?\\d)`, 'g');
+const SHORT_DATES = new RegExp(`(?<![\\d.-])${D}([.-])${M}\\1\\d\\d[ \\u00a0]?-[ \\u00a0]?${D}\\1${M}\\1\\d\\d(?![.-]?\\d)`, 'g');
 const STANDARDS_BODY = /(?<!\p{L})(?:ISO|IEC|iso|iec|EN|DIN|BS|UL|IEEE|ANSI)[\d :()\u00a0-]*$/u;
-// four digits, or five as those bodies number them, with a part ("-2") or year ("-2015"). Five from 60000 (IEC) count only
-// first: in "ISO 9001 61234 56789" they are a phone number
+// four digits, or five as those bodies number them, with a part ("-2") or year ("-2015"). Five from 60000 are
+// the IEC's: without its name they count only first, since in "ISO 9001 61234 56789" they are a phone number
 const PART = '(?:-(?:(?:19|20)\\d\\d|\\d{1,2})){0,2}(?!-?\\d)[ \\u00a0]*';
 const STANDARDS = new RegExp(`^(?:(?:6\\d{4}|8[0-2]\\d{3})${PART})*(?:(?:[1-9]\\d{3}|[1-5]\\d{4})${PART})*`);
+const IEC_STANDARDS = new RegExp(`^(?:(?:[1-9]\\d{3}|[1-6]\\d{4}|8[0-2]\\d{3})${PART})+`);
 const isPhone = (run: string, before: string) => {
   if (run.startsWith('+')) { const n = run.replace(/\D/g, '').length; return n >= 8 && n <= 15; }
   if (YEARS.test(run)) return false;
-  const digits = (STANDARDS_BODY.test(before) ? run.replace(STANDARDS, '') : run).replace(DATE, '').replace(SHORT_DATES, '').replace(/\D/g, '').length;
+  const body = STANDARDS_BODY.exec(before)?.[0];
+  const digits = (body ? run.replace(/^iec/i.test(body) ? IEC_STANDARDS : STANDARDS, '') : run).replace(DATE, '').replace(SHORT_DATES, '').replace(/\D/g, '').length;
   return digits >= 10 && digits <= 15;
 };
 

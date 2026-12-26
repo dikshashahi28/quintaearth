@@ -22,8 +22,11 @@ const actionUrl = (form: HTMLFormElement) => new URL(form.getAttribute('action')
 /** the page and action a form posts to, and the company it is about, so one company's text never lands on another's page */
 function keyOf(form: HTMLFormElement): string {
   const u = actionUrl(form);
+  if (!u.searchParams.has('_action')) return '';
   const org = form.elements.namedItem('organizationId');
-  return u.searchParams.has('_action') ? `${u.pathname.replace(/\/+$/, '')}${u.search}${org instanceof HTMLInputElement ? `#${org.value}` : ''}` : '';
+  // the form names its company; ?org= is only there while the member has more than one
+  if (org instanceof HTMLInputElement) { u.searchParams.delete('org'); u.hash = org.value; }
+  return `${u.pathname.replace(/\/+$/, '')}${u.search}${u.hash}`;
 }
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;

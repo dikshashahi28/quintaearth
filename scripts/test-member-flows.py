@@ -1437,7 +1437,7 @@ for who, label in ((ZM, 'with no other company'), (ZO, 'with a company of their 
           f'Leftover Works {RUN}'.encode() in on and st0 == 200 and st == 403 and OFF in b and b'Typed after removal.' not in b and not kept, f'{st0} {st} {kept}')
 
 def zbio(text): return ZM.action('profile.update', {'name': 'Left Mate', 'bio': text})[0]
-fine = ['Certified to IEC 61215 61730 and tested in the field.', 'ISO 9001 14001 45001', 'IEC 61215-1:2021 61730-2:2023', 'EN ISO 14040 14044', 'Tested 2024-03-15 12 times.', 'Fairs in 2019 2020 2021.', '12.03.2024 - 15.03.2024', 'Open 26.12.26 - 31.12.26']
+fine = ['Certified to IEC 61215 61730 and tested in the field.', 'ISO 9001 14001 45001', 'IEC 61215-1:2021 61730-2:2023', 'IEC 31010 61508 61511', 'EN ISO 14040 14044', 'Tested 2024-03-15 12 times.', 'Fairs in 2019 2020 2021.', '12.03.2024 - 15.03.2024', 'Open 26.12.26 - 31.12.26', 'Open 26.12.26\u00a0-\u00a031.12.26']
 got = [zbio(t) for t in fine]
 check('leftovers: standards numbers, dates and years are not taken for phone numbers', got == [200] * len(fine), str(got))
 phones = ['Call 98765 43210', '+91 98765 43210', 'ISO 9001 98765 43210', 'ISO 9001 61234 56789', 'ISO 14001 81234 56789', 'IEC 61215 61730 98765 43210', 'ISO 9001 020 7946 0958', 'ISO 9001 415 555 0132', '2024-03-15 98765 43210', 'THE NUMBER IS 61215 61730', '(415) 555-0132 since 2019']
