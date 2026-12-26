@@ -163,7 +163,7 @@ export function normalizeReview(raw: ReviewFields): ReviewFields {
 export function validateReview(v: ReviewFields): ReviewErrors {
   const e: ReviewErrors = {};
   if (!v.name) e.name = 'Enter your name.';
-  else if (!isPersonName(v.name)) e.name = 'Use letters and spaces only.';
+  else if (!isPersonName(v.name)) e.name = 'Use at least two letters. Spaces, apostrophes, hyphens and periods are allowed.';
 
   if (!v.designation) e.designation = 'Enter your designation or role.';
   else if (!isMeaningfulText(v.designation, 2, 80)) e.designation = 'Enter a real designation or role.';

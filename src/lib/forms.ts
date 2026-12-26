@@ -3,8 +3,18 @@
 
 export const collapse = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hasLetter = (s: string): boolean => /\p{L}/u.test(s);
-export const isPersonName = (s: string): boolean => s.length >= 2 && s.length <= 80 && /^\p{L}+(?: \p{L}+)*$/u.test(s);
+export function isPersonName(s: string): boolean {
+  return s.length <= 80 && /\p{L}.*\p{L}/u.test(s) &&
+    /^(?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*(?:\.? (?:\p{L}\p{M}*)+(?:['’-](?:\p{L}\p{M}*)+)*)*\.?$/u.test(s);
+}
 export const isEmail = (s: string): boolean => s.length <= 100 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(s);
+
+// Keep the international prefix and remove only phone formatting. Keep invalid input for the form to reject.
+export function normalizePhone(raw: string): string {
+  const phone = raw.trim();
+  if (!/^\+?[\d\s()-]+$/.test(phone)) return phone;
+  return phone.replace(/[\s()-]/g, '').replace(/^00/, '+');
+}
 
 /** Between min and max characters, has a letter, and is not one character repeated ("aaaa"). */
 export function isMeaningfulText(s: string, min: number, max: number): boolean {
