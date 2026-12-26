@@ -81,7 +81,8 @@
 .pe .pe-send > .notice, .pe .pe-send > .form-status { flex-basis: 100%; }
 /* a summary over the main form sits in the content column beside the rail; one over the photo box stays inside the
    box's own one-column stack, full width above it, with the error line under it */
-.pe > .err-sum { grid-column: 2; }
+.pe > .err-sum, .pe > .draft-note { grid-column: 2; }
+.pe > .draft-note { margin-bottom: 28px; padding: 14px 18px; border-radius: 12px; background: var(--shallow); color: var(--river-deep); font-weight: 400; }
 
 @media (max-width: 640px) {
   .pe { column-gap: 14px; }
@@ -113,4 +114,4 @@
 .pe-li .btn-google:hover { border-color: var(--river); }
 .pe-li .btn-google .glogo { flex: none; }
 .pe-li .pe-li-done { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0; font-size: 16px; color: var(--ink-2); }
-@media (max-width: 640px) { .pe > .err-sum { grid-column: 1; } }
+@media (max-width: 640px) { .pe > .err-sum, .pe > .draft-note { grid-column: 1; } }

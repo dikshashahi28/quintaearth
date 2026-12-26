@@ -163,6 +163,12 @@ fieldset.subs { margin-top: 28px; }
 .sent h2 { font-size: 28px; }
 .sent p { margin-top: 8px; color: var(--muted); }
 .notice { padding: 14px 18px; border-radius: 12px; background: var(--shallow); color: var(--river-deep); font-size: 15px; }
+/* an error can quote a long entry with no spaces */
+.field .err { overflow-wrap: anywhere; }
+/* text put back after the session ended (forms/draft.ts), above its form */
+.notice.draft-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; margin-bottom: 24px; }
+.eq-end > .draft-note { margin-bottom: 0; }
+.formw > .sec + .draft-note { margin-top: 28px; }
 
 /* ---------- dashboard shell: slim left nav that turns into a scrolling strip on phone ---------- */
 .dash { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 56px; padding: 48px 0 96px; }

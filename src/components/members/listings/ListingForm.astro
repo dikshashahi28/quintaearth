@@ -126,9 +126,9 @@ const err = (k: string) => errors[k]?.join(' ') ?? '';
       </div>
       <div class="field">
         <label for="l-tags">Tags <span class="opt">(optional)</span></label>
-        <input class="inp" id="l-tags" name="tags" type="text" maxlength="400" value={values.tags ?? ''} placeholder="Solar pump, off-grid"
+        <input class="inp" id="l-tags" name="tags" type="text" maxlength="1000" value={values.tags ?? ''} placeholder="Solar pump, off-grid"
           aria-invalid={err('tags') ? 'true' : undefined} aria-describedby="l-tags-hint l-tags-err">
-        <p class="hint" id="l-tags-hint">Separate with commas. People can search by them.</p>
+        <p class="hint" id="l-tags-hint">Separate with commas, up to 20. People can search by them.</p>
         <p class="err" id="l-tags-err">{err('tags')}</p>
       </div>
       {certOptions.length > 0 && (
@@ -169,6 +169,7 @@ const err = (k: string) => errors[k]?.join(' ') ?? '';
   // Save a changed listing before an upload or a file removal reloads the page, so those edits are kept.
   // (forms/save-first.ts drops the clicked button, which carries `status` here and the file key on removal.)
   import { snapshot } from '../forms/save-first';
+  import { forgetDraft } from '../forms/draft';
   const main = document.getElementById('listing-form') as HTMLFormElement | null;
   if (main) {
     let base = snapshot(new FormData(main));
@@ -188,6 +189,7 @@ const err = (k: string) => errors[k]?.join(' ') ?? '';
         busy = false;
         if (ok) {
           base = snapshot(new FormData(main));
+          forgetDraft(main);
           f.dataset.saved = '1';
           f.requestSubmit(e.submitter as HTMLElement | null);
         } else {

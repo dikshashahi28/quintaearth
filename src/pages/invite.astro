@@ -10,7 +10,7 @@ import '../styles/members/account.css';
 export const prerender = false;
 
 const token = Astro.url.searchParams.get('token') ?? '';
-if (!Astro.locals.user) return Astro.redirect(`/signin?next=${encodeURIComponent(`/invite?token=${token}`)}`);
+if (!Astro.locals.user) return Astro.redirect(`/signin?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`);
 const result = Astro.getActionResult(actions.company.acceptInvite);
 if (result?.data) return Astro.redirect(`/dashboard?org=${result.data.organizationId}&flash=joined`);
 // look the invitation up now, so the page names the company, or says up front that the link no longer works
@@ -20,14 +20,15 @@ Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 ---
 <Account title="Join a company" description="Accept a team invitation." scene="scene-join"
   say="Where sustainability is made, not performed." sub="A team invitation">
-  <form class="qe-form" method="POST" action={actions.company.acceptInvite}>
+  <form class="qe-form" method="POST" action={`?token=${encodeURIComponent(token)}&${actions.company.acceptInvite.queryString.slice(1)}`}>
     <h1 class="tight">{invite ? `Join ${invite.company}` : 'Join the team'}</h1>
     <p class="signed">Signed in as {Astro.locals.user.email}</p>
     {result?.error && <p class="form-status bad" role="alert">{actionErrorMessage(result.error)}</p>}
     {!invite ? (
       <p class="form-status bad" role="alert">This invitation has expired or was already used. Ask the company to send a new one.</p>
     ) : invite.email !== Astro.locals.user.email.toLowerCase() ? (
-      <p class="form-status bad" role="alert">This invitation is for {invite.email}. Sign out, then sign in with that address.</p>
+      <p class="form-status bad" role="alert">This invitation is for {invite.email}. Sign out, then open the link in the email again and sign in with that address.</p>
+      <button class="tlink" type="submit" form="invite-signout">Sign out</button>
     ) : (
       <>
         <input type="hidden" name="token" value={token}>
@@ -40,4 +41,5 @@ Astro.response.headers.set('Referrer-Policy', 'no-referrer');
       </>
     )}
   </form>
+  <form id="invite-signout" method="POST" action="/signout"></form>
 </Account>

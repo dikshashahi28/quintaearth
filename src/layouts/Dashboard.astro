@@ -10,6 +10,7 @@ import { page } from '../lib/url';
 import '../styles/members.css';
 import '../styles/members/dashboard.css';
 import FormFocus from '../components/members/forms/FormFocus.astro';
+import KeepDraft from '../components/members/forms/KeepDraft.astro';
 
 interface Props {
   ctx: DashContext;
@@ -62,4 +63,5 @@ const trail: Crumb[] = [{ label: 'Home', href: page('index') }, ...(crumbs ? [{ 
   </div>
   <div class="wide dash-end"></div>
   <FormFocus />
+  <KeepDraft />
 </Page>

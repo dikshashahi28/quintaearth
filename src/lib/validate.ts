@@ -86,21 +86,34 @@ export const subsField = multi(subSlugs, 12, 'sub-category');
 export const sdgsField = multi(sdgNumbers, 17, 'goal');
 export const countriesField = multi(countryCodes, 60, 'country');
 
-/** "PV design, ESG , pv  design" -> ["PV design", "ESG"]: the member's capitals kept, repeats dropped whatever their case */
-const commaList = (maxChars: number, maxItems: number) => z.string().max(maxChars).nullish().transform((v) => {
+/**
+ * "PV design, ESG , pv  design" -> ["PV design", "ESG"]: the member's capitals kept, repeats dropped whatever their
+ * case, empty items (nothing but spaces or punctuation) skipped. Anything else that cannot be kept is refused by
+ * name, never dropped. One character is enough: C and R are skills.
+ */
+const ITEM_CHARS = 40;
+// room for a full list with its commas, so the input's maxlength never cuts one that would be accepted
+const commaList = (maxItems: number, noun: string) => z.string().max(maxItems * 50, `That is too long. Keep up to ${maxItems} ${noun}.`).nullish().transform((v, ctx) => {
   const seen = new Map<string, string>();
-  for (const s of (v ?? '').split(',').map((x) => x.trim().replace(/\s+/g, ' '))) {
-    if (s.length >= 2 && s.length <= 40 && !seen.has(s.toLowerCase())) seen.set(s.toLowerCase(), s);
+  for (const s of (v ?? '').split(',').map((x) => String(unpad(x)).replace(/\s+/g, ' '))) {
+    if (!/^[\p{P}\s]*$/u.test(s) && !seen.has(s.toLowerCase())) seen.set(s.toLowerCase(), s);
   }
-  return [...seen.values()].slice(0, maxItems);
+  const items = [...seen.values()];
+  const long = items.filter((s) => [...s].length > ITEM_CHARS);
+  if (long.length) {
+    const named = long.slice(0, 3).map((s) => `“${[...s].slice(0, ITEM_CHARS).join('').trim()}…”`).join(', ');
+    ctx.addIssue({ code: 'custom', message: `Shorten ${named} to ${ITEM_CHARS} characters or fewer.` });
+  }
+  if (items.length > maxItems) ctx.addIssue({ code: 'custom', message: `You have ${items.length} ${noun}. Keep up to ${maxItems}.` });
+  return items;
 }).refine((vs) => vs.every((x) => !contactIn(x)), NO_CONTACT);
-export const skillsField = commaList(400, 15);
+export const skillsField = commaList(15, 'skills');
 /** a person's languages, typed: "English, Hindi, Marathi" */
-export const languagesField = commaList(300, 10);
+export const languagesField = commaList(10, 'languages');
 /** what a person offers ("Energy audits, Grant writing") */
-export const servicesField = commaList(400, 15);
+export const servicesField = commaList(15, 'services');
 /** a listing's free tags, searchable */
-export const listingTagsField = commaList(400, 20);
+export const listingTagsField = commaList(20, 'tags');
 
 /** what a person is open to (fixed choices) */
 export const OPEN_TO = ['partnerships', 'advisory', 'hiring', 'work', 'volunteer'] as const;

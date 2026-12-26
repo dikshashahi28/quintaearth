@@ -4,10 +4,12 @@ import type { ComponentProps } from 'astro/types';
 import Page from './Page.astro';
 import '../styles/members.css';
 import FormFocus from '../components/members/forms/FormFocus.astro';
+import KeepDraft from '../components/members/forms/KeepDraft.astro';
 type Props = ComponentProps<typeof Page>;
 ---
 <Page {...Astro.props}>
   <slot name="head" slot="head" />
   <slot />
   <FormFocus />
+  <KeepDraft />
 </Page>

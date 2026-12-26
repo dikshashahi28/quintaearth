@@ -1335,6 +1335,83 @@ for kind, broken in (
     st, j = L7.action('profile.setPhoto', files={'photo': ('broken.png', 'image/png', broken)})
     check(f'image privacy: rejects {kind} PNG', st == 400 and isinstance(j, dict) and 'JPG, PNG or WebP' in j.get('message', ''))
 check('image privacy: malformed uploads leave the public photo intact', anon.req('GET', f'/files/{photo_key}')[2] == expected_png)
+# --- lost work (26 Dec): a session that ends mid-form, a reply to an enquiry closed meanwhile, list entries that do not fit ---
+BUPW = f'later-{RUN}-password'  # the buyer's password since the password checks above
+ENC = {'Content-Type': 'application/x-www-form-urlencoded'}
+def after_end(path, fields):
+    # signs in as the buyer, signs that session out, then posts with the cookies the browser still holds
+    u = User('ended')
+    u.email = Bu.email
+    pw_signin(u, BUPW)
+    live = u.req('GET', '/dashboard')[0]
+    held = '; '.join(f'{c.name}={c.value}' for c in u.jar)
+    u.form('/signout', {})
+    st, h, b = User('held').req('POST', path, urllib.parse.urlencode(fields).encode(), {**ENC, 'Cookie': held})
+    return (st if live == 200 and 'qe.session_token' in held else f'was not signed in ({live})'), h, b
+def headline(): return sql(f"select p.headline h from profiles p join user u on u.id=p.user_id where u.email='{Bu.email}'")[0]['h']
+h0 = headline()
+st, h, _ = after_end('/dashboard/profile?_action=profile.update', {'name': 'Asha R. Rao', 'headline': f'Typed late {RUN}'})
+loc = h.get('Location') or ''
+check('lost work: a save after the session ended -> sign-in, told why, back to the clean page; nothing saved',
+      st == 303 and loc == '/signin?next=%2Fdashboard%2Fprofile&ended=1' and headline() == h0, f'{st} {loc}')
+st, _, b = anon.req('GET', loc)
+st2, _, b2 = anon.req('GET', '/signin?next=%2Fdashboard%2Fprofile')
+note = lambda body: re.search(rb'<p class="notice" role="status" data-ended-note( hidden)?[^>]*>', body)
+check('lost work: the sign-in page says so only when a form was cut off', st == st2 == 200 and note(b) and not note(b).group(1) and note(b2) and note(b2).group(1) is not None, f'{st} {st2}')
+st, h, _ = after_end(f'/dashboard/company?org={OID}&_action=company.update', {'organizationId': OID, 'name': 'Late'})
+check('lost work: the open company stays in the way back', st == 303 and h.get('Location') == f'/signin?next=%2Fdashboard%2Fcompany%3Forg%3D{OID}&ended=1', f"{st} {h.get('Location')}")
+st, h, _ = after_end(f'/companies/{OSLUG}/enquire?_action=enquiries.send', {'organizationId': OID, 'subject': 'Late one', 'message': 'Typed before the session ended, sent after it.'})
+check('lost work: an enquiry sent from the public page after the session ended goes the same way', st == 303 and h.get('Location') == f'/signin?next=%2Fcompanies%2F{OSLUG}%2Fenquire&ended=1', f"{st} {h.get('Location')}")
+st, h, _ = anon.req('GET', '/dashboard/profile?_action=profile.update')
+check('lost work: going back to a posted address signed out drops the action from it', st == 302 and h.get('Location') == '/signin?next=%2Fdashboard%2Fprofile', f"{st} {h.get('Location')}")
+offs = [User('off').form('/signin?_action=account.signIn', {'email': Bu.email, 'password': BUPW, 'next': n})[1].get('Location') for n in ('//evil.example', 'https://evil.example/dashboard', '/.//evil.example')]
+check('lost work: the way back stays on this site', offs == ['/dashboard'] * 3, str(offs))
+owner = lambda body: (re.search(rb'data-draft-owner(?:="([^"]*)")?', body).group(1) or b'').decode()
+uid = sql(f"select id from user where email='{Bu.email}'")[0]['id']
+check('lost work: kept text is tied to the signed-in member; the sign-in page has none', owner(Bu.req('GET', '/dashboard/profile')[2]) == uid and owner(b2) == '', '')
+
+# a reply typed while the other side closes the enquiry
+def box(body):
+    m = re.search(rb'<textarea[^>]*name="body"[^>]*>(.*?)</textarea>', body, re.S)
+    return __import__('html').unescape(m.group(1).decode()) if m else None
+def msgs(eid): return sql(f"select count(*) n from enquiry_messages where enquiry_id='{eid}'")[0]['n']
+TXT = f'A long reply {RUN} & more "words"'
+A.action('enquiries.setStatus', {'enquiryId': EQ, 'status': 'closed'})
+n0 = msgs(EQ)
+_, _, plain = Bu.req('GET', f'/dashboard/messages/{EQ}')
+st, _, b = Bu.form(f'/dashboard/messages/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: a reply to an enquiry closed meanwhile is refused with the reason and the text stays',
+      st == 400 and b'This enquiry was closed, so your reply was not sent.' in b and box(b) == TXT and b'>Send reply' in b and msgs(EQ) == n0, f'{st} {box(b)}')
+check('lost work: a closed enquiry with nothing typed keeps its reply box hidden', re.search(rb'<div class="eq-field" hidden', plain) is not None and b'This enquiry is closed.' in plain, '')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: the same on the company side, with Reopen', st == 400 and box(b) == TXT and b'>Reopen<' in b and msgs(EQ) == n0, f'{st} {box(b)}')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'open', 'body': TXT})
+check('lost work: reopening keeps the typed reply', st == 200 and box(b) == TXT and b'Reopened. Your reply is below, not sent yet.' in b, f'{st} {box(b)}')
+st, h, _ = Bu.form(f'/dashboard/messages/{EQ}?_action=enquiries.reply', {'enquiryId': EQ, 'body': TXT})
+check('lost work: once reopened the reply goes through', st == 303 and msgs(EQ) == n0 + 1, f'{st} {msgs(EQ)}')
+st, _, b = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'closed', 'body': TXT})
+st2, h2, _ = A.form(f'/dashboard/enquiries/{EQ}?_action=enquiries.setStatus', {'enquiryId': EQ, 'status': 'open', 'body': ''})
+check('lost work: closing with a reply typed keeps it; with none it redirects as before', st == 200 and box(b) == TXT and st2 == 303 and (h2.get('Location') or '').endswith('?flash=reopened'), f"{st} {st2} {h2.get('Location')}")
+
+# comma lists: what cannot be kept is refused by name, never dropped
+def tags_of(kind): return sorted(r['value'] for r in sql(f"select t.value from tags t join profiles p on p.id=t.entity_id join user u on u.id=p.user_id where u.email='{Q.email}' and t.kind='{kind}'"))
+def errs(j, k): return ' '.join(((j or {}).get('fields') or {}).get(k) or [])
+before = tags_of('skill')
+LONG = 'Life cycle assessment for industrial building materials'
+st, _, b = Q.form('/dashboard/profile?_action=profile.update', {'name': 'Quinn Test', 'skills': f'R, {LONG}, GIS'})
+check('lost work: a skill over 40 characters is refused by name; the text stays and nothing changes',
+      st == 400 and 'Shorten “Life cycle assessment'.encode() in b and f'value="R, {LONG}, GIS"'.encode() in b and tags_of('skill') == before, f'{st} {tags_of("skill")}')
+many = lambda n, w: ', '.join(f'{w} {i}' for i in range(n))
+over = [Q.action('profile.update', {'name': 'Quinn Test', k: many(n + 1, w)}) for k, n, w in (('skills', 15, 'Skill'), ('services', 15, 'Service'), ('languages', 10, 'Tongue'))]
+over.append(A.action('listings.save', {'organizationId': OID, 'name': f'Many tags {RUN}', 'kind': 'product', 'status': 'draft', 'tags': many(21, 'Tag')}))
+said = [errs(j, k) for (_, j), k in zip(over, ('skills', 'services', 'languages', 'tags'))]
+check('lost work: one entry too many is refused, naming the limit (skills, services, languages, listing tags)', [s for s, _ in over] == [400] * 4
+      and said == ['You have 16 skills. Keep up to 15.', 'You have 16 services. Keep up to 15.', 'You have 11 languages. Keep up to 10.', 'You have 21 tags. Keep up to 20.'], str(said))
+st, _ = Q.action('profile.update', {'name': 'Quinn Test', 'skills': 'R, C, , r,GIS , gis, .', 'languages': many(10, 'Tongue')})
+check('lost work: one-letter skills are kept; repeats and empty items still go quietly', st == 200 and tags_of('skill') == ['C', 'GIS', 'R'] and len(tags_of('language')) == 10, f'{st} {tags_of("skill")}')
+FULL = ', '.join(f'{i:02d}' + 'a' * 38 for i in range(15))
+r9 = [Q.action('profile.update', {'name': 'Quinn Test', 'skills': FULL})[0] for _ in range(2)]
+check('lost work: a full list of the longest skills saves, and saves again', r9 == [200, 200] and len(tags_of('skill')) == 15, str(r9))
 
 fails = [r for r in results if r[1] == 'FAIL']
 print(f'\n{len(results) - len(fails)}/{len(results)} passed')

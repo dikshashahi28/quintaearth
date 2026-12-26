@@ -1,0 +1,9 @@
+---
+// On every page with member forms (the Dashboard, Member and Account layouts): keeps what was typed when the session
+// ends mid-form. How it works: draft.ts.
+---
+<span hidden data-draft-owner={Astro.locals.user?.id ?? ''}></span>
+<script>
+  import { keepDrafts } from './draft';
+  keepDrafts(document.querySelector<HTMLElement>('[data-draft-owner]')?.dataset.draftOwner ?? '');
+</script>

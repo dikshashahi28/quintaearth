@@ -175,12 +175,12 @@ const on = (k: Step) => { const i = steps.indexOf(k); return lit[k] && !!steps[i
         <section class="sec" aria-labelledby="skills-h">
           <h2 id="skills-h">Skills</h2>
           <div class="form">
-          <Field id="p-skills" name="skills" label="Skills" value={v.skills} error={errors.skills} maxlength={400}
+          <Field id="p-skills" name="skills" label="Skills" value={v.skills} error={errors.skills} maxlength={750}
             hint="Separate with commas, up to 15." placeholder="Solar PV design, grid integration" />
-          <Field id="p-services" name="services" label="Services you provide" value={v.services} error={errors.services} maxlength={400} optional
+          <Field id="p-services" name="services" label="Services you provide" value={v.services} error={errors.services} maxlength={750} optional
             hint="Separate with commas, up to 15." placeholder="Energy audits, grant writing" />
-          <Field id="p-langs" name="languages" label="Languages" value={v.languages} error={errors.languages} maxlength={300} optional
-            hint="Separate with commas." placeholder="English, Hindi" />
+          <Field id="p-langs" name="languages" label="Languages" value={v.languages} error={errors.languages} maxlength={500} optional
+            hint="Separate with commas, up to 10." placeholder="English, Hindi" />
           <ChipPicker name="openTo" legend="Open to" options={OPEN_TO.map((o) => ({ value: o, label: OPEN_TO_LABELS[o]! }))} selected={v.openTo}
             errorId="p-open-error" error={errors.openTo} />
           </div>

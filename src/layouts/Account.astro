@@ -6,6 +6,7 @@ import '../styles/members.css';
 import '../styles/members/account.css';
 import '../styles/members/spring.css';
 import FormFocus from '../components/members/forms/FormFocus.astro';
+import KeepDraft from '../components/members/forms/KeepDraft.astro';
 import SpringScene from '../components/spring/SpringScene.astro';
 import { site } from '../data/site';
 import { asset, page } from '../lib/url';
@@ -56,6 +57,7 @@ const { title, description, scene, sceneAlt, scenePos, scenePosSm, say, sub } = 
     </main>
   </div>
   <FormFocus />
+  <KeepDraft />
   <script>
     // the river rail: each rail names the controls of its step (data-for="id id"); the bead lights and the track
     // fills when they are all filled in and valid. "data-for='*'" is the send step: lit when the whole form is.

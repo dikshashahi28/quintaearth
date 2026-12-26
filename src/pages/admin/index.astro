@@ -133,8 +133,8 @@ const post = (id: string, action: { queryString: string }) => `?check=${encodeUR
                   aria-invalid={errors.reason ? 'true' : undefined} aria-describedby="adm-reason-error">{sameDraft && typeof reason === 'string' ? reason : ''}</textarea>
                 <p class="err" id="adm-reason-error">{errors.reason?.join(' ')}</p>
               </div>
-              {!open.check.registrationCheckedAt && <label class="check"><input type="checkbox" name="registration" checked={keepTicks && sent?.has('registration')} /><span>Registration number matched in the registry</span></label>}
-              {!open.check.callDoneAt && <label class="check"><input type="checkbox" name="call" checked={keepTicks && sent?.has('call')} /><span>Short call done (edge cases)</span></label>}
+              {!open.check.registrationCheckedAt && <label class="check"><input type="checkbox" name="registration" data-no-draft checked={keepTicks && sent?.has('registration')} /><span>Registration number matched in the registry</span></label>}
+              {!open.check.callDoneAt && <label class="check"><input type="checkbox" name="call" data-no-draft checked={keepTicks && sent?.has('call')} /><span>Short call done (edge cases)</span></label>}
               <div class="form-send">
                 <details class="adm-grant">
                   <summary class="btn btn-fill"><span class="shut">Grant Identity checked</span><span class="opened">Cancel</span></summary>
